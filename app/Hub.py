@@ -36,7 +36,7 @@ if "hub_data" not in st.session_state:
 
 1. Select a **State** and enter the **Target Bank** name in the sidebar.
 2. Click **Load Data** (first load fetches from FDIC + Census; subsequent loads use local cache).
-3. Navigate to the pages in the sidebar to explore the four core capabilities.
+3. Navigate to the pages in the sidebar to explore all analysis modules.
 
 ### Capabilities
 
@@ -50,6 +50,8 @@ if "hub_data" not in st.session_state:
 | **Deposit Analysis** | Maturity curves, cohort analysis, per-capita metrics, OLS/GBM regression |
 | **Trade Area & Spatial** | Drive-time isochrones, cannibalization detection, fair-share, expansion |
 | **Whitespace & Opportunity** | Banking deserts, coverage gaps, opportunity scoring, competitive threats |
+| **National Strategy Insights** | National benchmarks, concentration diagnostics, growth white-space, bank-specific strategy signals |
+| **Executive Strategy Brief** | Auto-generated strategic narrative with evidence tables, risks, and action priorities |
 
 ### Data Sources
 
@@ -64,8 +66,8 @@ if "hub_data" not in st.session_state:
 - **Distance**: Uses haversine (straight-line) unless ORS key provided for drive-time.
 - **Trade areas**: Circular approximation at configurable radius (default 3 mi).
 - **De novo detection**: Heuristic-based (new establishments, excluding bulk acquisitions).
-- **Cannibalization**: Simplified Huff/gravity model with distance decay.
-- **Models**: GBM on cross-sectional data; not causal. Predictions are directional.
+- **Cannibalization**: Huff/gravity estimate with distance decay; calibrate decay and capture assumptions to match bank-specific branch behavior.
+- **Models**: GBM (Gradient Boosting Machine) on cross-sectional data captures non-linear patterns in historical observations; apply additional calibration for local conditions, timing, and execution effects before decisioning.
 """)
 else:
     data = st.session_state["hub_data"]
