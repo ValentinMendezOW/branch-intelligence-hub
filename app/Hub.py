@@ -64,7 +64,8 @@ if "hub_data" not in st.session_state:
 ### Assumptions & Limitations
 
 - **Distance**: Uses haversine (straight-line) unless ORS key provided for drive-time.
-- **Trade areas**: Circular approximation at configurable radius (default 3 mi).
+- **Spatial catchments**: Uses ORS drive-time isochrones when available; falls back to haversine circle if ORS is unavailable.
+- **Model trade areas**: Greenfield/Brownfield/De Novo/Performance feature engineering uses a configurable circular-radius approximation (default 3 mi) for consistent cross-market calibration.
 - **De novo detection**: Heuristic-based (new establishments, excluding bulk acquisitions).
 - **Cannibalization**: Huff/gravity estimate with distance decay; calibrate decay and capture assumptions to match bank-specific branch behavior.
 - **Models**: GBM (Gradient Boosting Machine) on cross-sectional data captures non-linear patterns in historical observations; apply additional calibration for local conditions, timing, and execution effects before decisioning.
