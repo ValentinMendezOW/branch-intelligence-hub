@@ -86,7 +86,18 @@ if "gf_train" in st.session_state:
         imp = result.get("importances", {})
         if imp:
             imp_df = pd.DataFrame(sorted(imp.items(), key=lambda x: -x[1]), columns=["Feature", "Importance"])
-            fig = px.bar(imp_df, x="Importance", y="Feature", orientation="h", title="Feature Importance (Top Drivers)")
+            imp_sum = float(imp_df["Importance"].sum()) if not imp_df.empty else 0.0
+            if imp_sum > 0:
+                imp_df["Importance"] = imp_df["Importance"] / imp_sum
+            fig = px.bar(
+                imp_df,
+                x="Importance",
+                y="Feature",
+                orientation="h",
+                title="Feature Importance (Relative, 0-1)",
+                labels={"Importance": "Relative Importance", "Feature": "Model Feature"},
+            )
+            fig.update_xaxes(range=[0, 1], tickformat=".2f")
             st.plotly_chart(fig, use_container_width=True)
 
 # --- Generate & score candidates ---
@@ -121,7 +132,7 @@ if "gf_model" in st.session_state:
         lon_range = st.slider("Lon range", lon_lo - 0.2, lon_hi + 0.2,
                               (lon_center - 0.3, lon_center + 0.3))
     with c3:
-        min_pop = st.number_input("Min trade-area population", 1000, 500000, 10000, 5000)
+        min_pop = st.number_input("Minimum Trade-Area Population", 0, 500000, 10000, 5000)
 
     if st.button("Generate Candidates"):
         with st.spinner("Generating and scoring candidates..."):
@@ -133,6 +144,21 @@ if "gf_model" in st.session_state:
             )
             if candidates.empty:
                 st.warning("No viable candidates found. Try expanding the area or lowering filters.")
+                relaxed = model.generate_candidates(
+                    lat_range[0], lat_range[1], lon_range[0], lon_range[1],
+                    min_population=0,
+                    min_distance_own=cfg["min_distance"],
+                    max_candidates=300,
+                )
+                if relaxed.empty:
+                    st.caption(
+                        "Diagnostic: no candidates remain after distance and grid screening in the selected area."
+                    )
+                else:
+                    st.caption(
+                        f"Diagnostic: {len(relaxed):,} candidates are available when population filter is 0. "
+                        "Current population threshold appears restrictive for this geography/data slice."
+                    )
             else:
                 scored = model.score_candidates(candidates)
                 st.session_state["gf_scored"] = scored

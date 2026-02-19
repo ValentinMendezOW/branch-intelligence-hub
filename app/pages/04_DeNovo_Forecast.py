@@ -47,6 +47,33 @@ def _fmt_money(value: float) -> str:
     return f"${value/1e6:.1f}M" if pd.notna(value) else "N/A"
 
 
+_FEATURE_LABELS = {
+    "ta_population": "Trade-Area Population",
+    "ta_households": "Trade-Area Households",
+    "ta_median_income": "Trade-Area Median Income",
+    "ta_competitor_count": "Competitor Branches in Trade Area",
+    "ta_total_branches": "Total Branches in Trade Area",
+    "ta_hhi": "Trade-Area HHI",
+    "ta_dist_weighted_intensity": "Distance-Weighted Competitive Intensity",
+    "ta_total_deposits": "Trade-Area Deposits",
+}
+
+
+def _pretty_feature(name: str) -> str:
+    return _FEATURE_LABELS.get(name, str(name).replace("_", " ").title())
+
+
+def _fmt_number(value) -> str:
+    if pd.isna(value):
+        return "N/A"
+    v = float(value)
+    if abs(v) >= 1_000_000:
+        return f"{v:,.2f}"
+    if abs(v) >= 1_000:
+        return f"{v:,.2f}"
+    return f"{v:.2f}"
+
+
 def _render_forecast_output(fc: dict, title: str):
     if "error" in fc:
         st.error(fc["error"])
@@ -71,12 +98,14 @@ def _render_forecast_output(fc: dict, title: str):
     gc3.metric("Context Weight", f"{cal.get('context_weight', 0) * 100:.0f}%")
 
     if stats:
-        s1, s2, s3, s4, s5 = st.columns(5)
+        s1, s2, s3 = st.columns(3)
+        s4, s5, s6 = st.columns(3)
         s1.metric("Target Avg", _fmt_money(stats.get("mean", np.nan)))
         s2.metric("Target Median", _fmt_money(stats.get("median", np.nan)))
-        s3.metric("Target Min", _fmt_money(stats.get("min", np.nan)))
-        s4.metric("Target Max", _fmt_money(stats.get("max", np.nan)))
-        s5.metric("Target Variance", f"{stats.get('variance', np.nan)/1e12:.2f} (M$²)")
+        s3.metric("Target Std Dev", _fmt_money(stats.get("std", np.nan)))
+        s4.metric("Target Min", _fmt_money(stats.get("min", np.nan)))
+        s5.metric("Target Max", _fmt_money(stats.get("max", np.nan)))
+        s6.metric("Target Variance (M$^2)", f"{stats.get('variance', np.nan)/1e12:,.2f}")
 
     # Cannibalization
     cann = fc["cannibalization"]
@@ -109,10 +138,17 @@ def _render_forecast_output(fc: dict, title: str):
     feat_vals = fc.get("feature_values", {})
     if feat_vals:
         st.subheader("Forecast Variables Used")
+        raw_vals = pd.to_numeric(pd.Series(list(feat_vals.values())), errors="coerce")
+        if raw_vals.notna().any() and float(raw_vals.abs().max()) == 0:
+            st.warning(
+                "All forecast input variables are currently zero for this point. "
+                "This typically means the location is outside covered branch/demographic areas."
+            )
         feat_df = pd.DataFrame({
-            "Variable": list(feat_vals.keys()),
+            "Variable": [_pretty_feature(k) for k in feat_vals.keys()],
             "Value": list(feat_vals.values()),
         })
+        feat_df["Value"] = feat_df["Value"].apply(_fmt_number)
         st.dataframe(feat_df, hide_index=True, use_container_width=True)
 
     # Top drivers
@@ -120,7 +156,7 @@ def _render_forecast_output(fc: dict, title: str):
     drivers = fc.get("top_drivers", [])
     if drivers:
         for feat, imp in drivers:
-            st.markdown(f"- **{feat}**: importance {imp:.3f}")
+            st.markdown(f"- **{_pretty_feature(feat)}**: importance {imp:.3f}")
 
     # Comparable branches
     st.subheader("Comparable Branches")
@@ -193,14 +229,32 @@ if "dn_model" not in st.session_state:
 
 model = st.session_state["dn_model"]
 
+default_scope = branches.dropna(subset=["latitude", "longitude"])
+target_scope = default_scope[
+    default_scope["institution_name"].str.contains(cfg["target_bank"], case=False, na=False)
+]
+if not target_scope.empty:
+    default_scope = target_scope
+default_lat = float(default_scope["latitude"].median()) if not default_scope.empty else 40.7128
+default_lon = float(default_scope["longitude"].median()) if not default_scope.empty else -74.0060
+if (
+    "dn_lat" not in st.session_state
+    or st.session_state.get("dn_defaults_state") != cfg["state"]
+    or st.session_state.get("dn_defaults_bank") != cfg["target_bank"]
+):
+    st.session_state["dn_lat"] = default_lat
+    st.session_state["dn_lon"] = default_lon
+    st.session_state["dn_defaults_state"] = cfg["state"]
+    st.session_state["dn_defaults_bank"] = cfg["target_bank"]
+
 tab_coords, tab_county = st.tabs(["Coordinate Forecast", "County Forecast"])
 
 with tab_coords:
     c1, c2 = st.columns(2)
     with c1:
-        lat = st.number_input("Latitude", value=40.7128, format="%.4f", key="dn_lat")
+        lat = st.number_input("Latitude", format="%.4f", key="dn_lat")
     with c2:
-        lon = st.number_input("Longitude", value=-74.0060, format="%.4f", key="dn_lon")
+        lon = st.number_input("Longitude", format="%.4f", key="dn_lon")
 
     if st.button("Generate Coordinate Forecast"):
         with st.spinner("Generating 5-year forecast..."):

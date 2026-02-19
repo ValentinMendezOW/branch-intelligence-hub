@@ -27,9 +27,10 @@ if cfg["load_clicked"]:
     with st.spinner(f"Loading data for {cfg['state']}..."):
         data = load_all_data(cfg)
     st.sidebar.success(f"Loaded {len(data['branches']):,} branches")
+    st.session_state["hub_show_overview"] = False
 
-# Landing page content
-if "hub_data" not in st.session_state:
+
+def _render_hub_overview_text():
     st.markdown("---")
     st.markdown("""
 ### Getting Started
@@ -70,7 +71,24 @@ if "hub_data" not in st.session_state:
 - **Cannibalization**: Huff/gravity estimate with distance decay; calibrate decay and capture assumptions to match bank-specific branch behavior.
 - **Models**: GBM (Gradient Boosting Machine) on cross-sectional data captures non-linear patterns in historical observations; apply additional calibration for local conditions, timing, and execution effects before decisioning.
 """)
+
+# Landing page content
+if "hub_data" not in st.session_state:
+    _render_hub_overview_text()
 else:
+    st.session_state.setdefault("hub_show_overview", False)
+    b1, b2 = st.columns([1, 1])
+    with b1:
+        if st.button("Overview", use_container_width=True):
+            st.session_state["hub_show_overview"] = True
+    with b2:
+        if st.button("Loaded Snapshot", use_container_width=True):
+            st.session_state["hub_show_overview"] = False
+
+    if st.session_state.get("hub_show_overview", False):
+        _render_hub_overview_text()
+        st.stop()
+
     data = st.session_state["hub_data"]
     cfg = st.session_state["hub_cfg"]
 

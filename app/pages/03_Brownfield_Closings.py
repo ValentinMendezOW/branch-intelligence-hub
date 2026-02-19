@@ -120,15 +120,37 @@ display_cols = [c for c in [
     "nearest_own_distance_miles", "recommended_action", "action_rationale",
 ] if c in result.columns]
 
-display = result[display_cols].copy()
+display = result.copy()
 if "deposits" in display.columns:
-    display["deposits"] = display["deposits"].apply(lambda x: f"${x/1e6:.1f}M" if pd.notna(x) else "N/A")
-if "nearest_own_distance_miles" in display.columns:
-    display["nearest_own_distance_miles"] = display["nearest_own_distance_miles"].apply(
-        lambda x: f"{x:.1f} mi" if pd.notna(x) else "N/A"
-    )
+    display["__deposits_sort"] = pd.to_numeric(display["deposits"], errors="coerce").fillna(-1)
+    display = display.sort_values("__deposits_sort", ascending=False).drop(columns=["__deposits_sort"])
+    display["deposits"] = pd.to_numeric(display["deposits"], errors="coerce") / 1e6
+display = display[display_cols].copy()
+display = display.rename(columns={
+    "branch_name": "Branch",
+    "city": "City",
+    "county": "County",
+    "deposits": "Deposits",
+    "value_score": "Value Score",
+    "coverage_importance": "Coverage Importance",
+    "overlap_score": "Overlap Score",
+    "nearest_own_distance_miles": "Nearest Own Branch (miles)",
+    "recommended_action": "Recommended Action",
+    "action_rationale": "Action Rationale",
+})
 
-st.dataframe(display, hide_index=True, use_container_width=True)
+st.dataframe(
+    display,
+    hide_index=True,
+    use_container_width=True,
+    column_config={
+        "Deposits": st.column_config.NumberColumn(format="$%.2fM"),
+        "Value Score": st.column_config.NumberColumn(format="%.2f"),
+        "Coverage Importance": st.column_config.NumberColumn(format="%.2f"),
+        "Overlap Score": st.column_config.NumberColumn(format="%.2f"),
+        "Nearest Own Branch (miles)": st.column_config.NumberColumn(format="%.2f"),
+    },
+)
 export_button(result, "brownfield_recommendations.csv", "Export Recommendations")
 
 # --- Map ---

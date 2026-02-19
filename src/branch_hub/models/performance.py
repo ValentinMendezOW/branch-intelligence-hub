@@ -115,13 +115,28 @@ class PerformanceModel:
         if "cluster_id" not in df.columns:
             return pd.DataFrame()
 
-        agg = df.groupby("cluster_id").agg(
-            n_branches=("branch_name", "count"),
-            total_deposits=("deposits", lambda x: x.sum() if "deposits" in df.columns else 0),
-            avg_residual_pct=("residual_pct", "mean"),
-            center_lat=("latitude", "mean"),
-            center_lon=("longitude", "mean"),
-        ).reset_index()
+        count_col = next(
+            (c for c in ["branch_name", "office_number", "cert", "latitude"] if c in df.columns),
+            None,
+        )
+        if count_col is None:
+            return pd.DataFrame()
+
+        agg_spec: dict[str, tuple[str, str]] = {
+            "n_branches": (count_col, "count"),
+            "center_lat": ("latitude", "mean"),
+            "center_lon": ("longitude", "mean"),
+        }
+        if "deposits" in df.columns:
+            agg_spec["total_deposits"] = ("deposits", "sum")
+        if "residual_pct" in df.columns:
+            agg_spec["avg_residual_pct"] = ("residual_pct", "mean")
+
+        agg = df.groupby("cluster_id").agg(**agg_spec).reset_index()
+        if "total_deposits" not in agg.columns:
+            agg["total_deposits"] = 0.0
+        if "avg_residual_pct" not in agg.columns:
+            agg["avg_residual_pct"] = 0.0
 
         # Coverage: average ta_population
         if "ta_population" in df.columns:

@@ -128,7 +128,11 @@ class GreenfieldModel:
 
         # Filter by minimum trade-area population
         if "ta_population" in feat.columns:
-            feat = feat[feat["ta_population"] >= min_population]
+            pop = pd.to_numeric(feat["ta_population"], errors="coerce")
+            # Only enforce population threshold when demographic enrichment produced
+            # meaningful non-zero population values.
+            if pop.notna().any() and float(pop.max()) > 0:
+                feat = feat[pop >= min_population]
 
         return feat.reset_index(drop=True)
 

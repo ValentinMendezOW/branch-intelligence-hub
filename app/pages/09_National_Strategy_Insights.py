@@ -20,6 +20,8 @@ from shared_components import (
     load_all_national_data,
     get_national_data,
     export_button,
+    render_sidebar,
+    load_all_data,
 )
 from branch_hub.features.feature_builder import calculate_hhi
 from branch_hub.analysis.distance_benchmark import (
@@ -31,6 +33,11 @@ from branch_hub.analysis.distance_benchmark import (
 )
 
 setup_page("National Strategy Insights")
+sidebar_cfg = render_sidebar()
+if sidebar_cfg.get("load_clicked"):
+    with st.spinner(f"Loading data for {sidebar_cfg['state']}..."):
+        loaded = load_all_data(sidebar_cfg)
+    st.sidebar.success(f"Loaded {len(loaded['branches']):,} branches")
 cfg = get_cfg()
 
 sidebar_target_bank = cfg.get("target_bank", st.session_state.get("sb_target_bank", "JPMorgan Chase Bank"))

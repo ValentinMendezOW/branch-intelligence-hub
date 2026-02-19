@@ -56,9 +56,24 @@ def build_trade_area_features(
     if demographics_df is not None and not demographics_df.empty:
         # Use the counties of nearby branches as proxy
         if "county" in nearby.columns:
-            counties = nearby["county"].unique()
+            counties = (
+                nearby["county"]
+                .astype(str)
+                .str.replace(" County", "", regex=False)
+                .str.strip()
+                .str.upper()
+                .unique()
+            )
             demo = demographics_df.copy()
-            demo["county_clean"] = demo["NAME"].str.replace(" County", "").str.split(",").str[0].str.strip()
+            demo["county_clean"] = (
+                demo["NAME"]
+                .astype(str)
+                .str.replace(" County", "", regex=False)
+                .str.split(",")
+                .str[0]
+                .str.strip()
+                .str.upper()
+            )
             matched = demo[demo["county_clean"].isin(counties)]
             if not matched.empty:
                 ta_pop = float(matched["population"].sum())

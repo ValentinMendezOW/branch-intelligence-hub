@@ -358,9 +358,10 @@ def load_national_sod(year: int = 2024) -> pd.DataFrame:
 
 @st.cache_data(ttl=7200, show_spinner="Loading Census demographics...")
 def load_demographics(state_fips: str, api_key: str) -> pd.DataFrame:
-    if not api_key:
-        return pd.DataFrame()
-    return CensusCollector(api_key).get_county_demographics(state_fips)
+    # Census ACS can be queried without an API key (lower quota),
+    # so keep this available by default and use key only when provided.
+    effective_key = (api_key or CENSUS_API_KEY or "").strip()
+    return CensusCollector(effective_key).get_county_demographics(state_fips)
 
 
 @st.cache_data(ttl=7200, show_spinner="Loading BEA GDP...")
@@ -516,10 +517,26 @@ def render_analysis_help(
 
 
 def require_data():
-    """Guard: stop page if data not loaded."""
+    """Render sidebar globally and guard page if state data not loaded."""
+    cfg = render_sidebar()
+    if cfg.get("load_clicked"):
+        with st.spinner(f"Loading data for {cfg['state']}..."):
+            data = load_all_data(cfg)
+        st.sidebar.success(f"Loaded {len(data['branches']):,} branches")
     if "hub_data" not in st.session_state:
         st.info("Use the sidebar to select a state and click **Load Data** to begin.")
         st.stop()
+    # Backfill demographics when older session payloads are missing it.
+    hub_data = st.session_state.get("hub_data", {})
+    if isinstance(hub_data, dict) and hub_data.get("demographics", pd.DataFrame()).empty:
+        cfg_loaded = st.session_state.get("hub_cfg", cfg)
+        state_name = cfg_loaded.get("state", cfg.get("state"))
+        state_fips = cfg_loaded.get("state_fips") or STATE_FIPS.get(state_name, "")
+        if state_fips:
+            demo = load_demographics(state_fips, cfg_loaded.get("census_key", cfg.get("census_key", "")))
+            if not demo.empty:
+                hub_data["demographics"] = add_lmi_indicators(demo)
+                st.session_state["hub_data"] = hub_data
 
 
 def export_button(df: pd.DataFrame, filename: str = "export.csv", label: str = "Export CSV"):

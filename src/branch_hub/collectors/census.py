@@ -46,8 +46,9 @@ class CensusCollector:
             "get": ",".join(variables),
             "for": "county:*",
             "in": f"state:{state_fips}",
-            "key": self.api_key,
         }
+        if self.api_key:
+            params["key"] = self.api_key
         try:
             resp = requests.get(url, params=params, timeout=30)
             resp.raise_for_status()
@@ -91,8 +92,9 @@ class CensusCollector:
             "get": ",".join(variables),
             "for": "tract:*",
             "in": f"state:{state_fips} county:{county_fips}",
-            "key": self.api_key,
         }
+        if self.api_key:
+            params["key"] = self.api_key
         try:
             resp = requests.get(url, params=params, timeout=30)
             resp.raise_for_status()

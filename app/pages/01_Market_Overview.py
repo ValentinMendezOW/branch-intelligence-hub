@@ -43,7 +43,7 @@ render_analysis_help(
     "A quick snapshot of market scale and demographic context for the selected state.",
     how_to_read=[
         "Use these as baseline context before drilling into county and branch-level detail.",
-        "If demographics are unavailable, add a Census API key in the sidebar.",
+        "If demographics are unavailable, verify Census access/secrets and reload data.",
     ],
     limits=[
         "These are descriptive metrics and not forecasts.",
@@ -56,7 +56,7 @@ if not demographics.empty:
     col3.metric("Total Population", f"{demographics['population'].sum()/1e6:.1f}M")
     col4.metric("Median Income", f"${demographics['median_income'].median()/1000:.0f}K")
 else:
-    col3.metric("Population", "N/A (no Census key)")
+    col3.metric("Population", "N/A")
     col4.metric("Income", "N/A")
 
 st.markdown("---")

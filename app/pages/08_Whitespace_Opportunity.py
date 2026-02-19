@@ -330,7 +330,7 @@ with tab5:
         # Summary
         present_counties = ms[ms["target_branches"] > 0]
         c1, c2, c3 = st.columns(3)
-        c1.metric("Counties with Presence", len(present_counties))
+        c1.metric("Counties with Presence", f"{len(present_counties)} / {len(ms)}")
         c2.metric("Avg Branch Share", f"{present_counties['branch_market_share'].mean():.1f}%" if not present_counties.empty else "0%")
         c3.metric("Avg Deposit Share", f"{present_counties['deposit_market_share'].mean():.1f}%" if not present_counties.empty else "0%")
 

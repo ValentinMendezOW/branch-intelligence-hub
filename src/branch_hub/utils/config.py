@@ -1,4 +1,4 @@
-"""Centralised configuration loaded from .env or environment variables."""
+"""Centralised configuration loaded from .env, env vars, or Streamlit secrets."""
 
 from __future__ import annotations
 
@@ -10,10 +10,25 @@ from dotenv import load_dotenv
 _HUB_ROOT = Path(__file__).resolve().parents[3]  # branch_intelligence_hub/
 load_dotenv(_HUB_ROOT / ".env")
 
-CENSUS_API_KEY: str = os.getenv("CENSUS_API_KEY", "")
-BEA_API_KEY: str = os.getenv("BEA_API_KEY", "")
-ORS_API_KEY: str = os.getenv("ORS_API_KEY", "")
-HUD_API_KEY: str = os.getenv("HUD_API_KEY", "")
+def _read_secret(name: str, default: str = "") -> str:
+    """Resolve config value from env first, then Streamlit secrets."""
+    env_val = os.getenv(name)
+    if env_val:
+        return env_val
+    try:
+        import streamlit as st  # Lazy import to avoid hard dependency outside app runtime.
+
+        if name in st.secrets:
+            return str(st.secrets[name])
+    except Exception:
+        pass
+    return default
+
+
+CENSUS_API_KEY: str = _read_secret("CENSUS_API_KEY", "")
+BEA_API_KEY: str = _read_secret("BEA_API_KEY", "")
+ORS_API_KEY: str = _read_secret("ORS_API_KEY", "")
+HUD_API_KEY: str = _read_secret("HUD_API_KEY", "")
 CACHE_DIR: Path = Path(os.getenv("CACHE_DIR", str(_HUB_ROOT / "data" / "cache")))
 LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
 

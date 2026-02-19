@@ -226,6 +226,7 @@ with tab2:
             yaxis2=dict(title="Avg Deposits ($M)", overlaying="y", side="right"),
             xaxis_title="Cohort",
             title="Branch Count & Average Deposits by Cohort",
+            margin=dict(l=40, r=90, t=70, b=40),
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -334,7 +335,7 @@ with tab3:
     )
 
     if demographics.empty:
-        st.warning("Demographics data required — add a Census API key in the sidebar.")
+        st.warning("Demographics data unavailable for this state selection. Reload data to retry Census enrichment.")
     else:
         pc = per_capita_analysis(sod, demographics)
         pc = _county_col(pc)
@@ -402,7 +403,7 @@ with tab4:
 
     if model_level == "County-level":
         if demographics.empty:
-            st.warning("Demographics data required for county regression.")
+            st.warning("Demographics data unavailable for county regression. Reload data to retry Census enrichment.")
         else:
             model_type = st.selectbox("Model type", ["log_ols", "ols", "poisson"], key="county_model")
             y_var = st.selectbox("Dependent variable", ["total_deposits", "branch_count", "num_banks"], key="county_y")
@@ -539,6 +540,7 @@ with tab5:
                     yaxis2=dict(title="Total Deposits ($B)", overlaying="y", side="right"),
                     xaxis_title="Year",
                     title="Branch Count & Total Deposits Over Time",
+                    margin=dict(l=40, r=90, t=70, b=40),
                 )
                 st.plotly_chart(fig, use_container_width=True)
 

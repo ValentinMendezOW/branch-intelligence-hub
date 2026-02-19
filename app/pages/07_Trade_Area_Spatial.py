@@ -86,6 +86,12 @@ with tab1:
             use_ors = st.checkbox("Use ORS isochrone (if key available)", value=bool(ORS_API_KEY))
 
         api_key = ORS_API_KEY if use_ors else None
+        if use_ors and not ORS_API_KEY:
+            st.warning(
+                "ORS is enabled but no `ORS_API_KEY` was found. "
+                "Set it in Streamlit secrets/environment to use true isochrones; "
+                "falling back to haversine catchment for now."
+            )
 
         with st.spinner("Computing catchment..."):
             result = drive_time_catchment(lat, lon, branches, target_bank=target_bank, minutes=minutes, api_key=api_key)
@@ -254,12 +260,26 @@ with tab4:
             "Scores are screening-level and should be validated with site-level feasibility.",
         ],
     )
+    st.caption(
+        "Expansion score formula: `100 * total_branches - 30 * num_banks + population / 1000`. "
+        "Higher score = larger market activity with relatively less fragmentation."
+    )
 
     min_pop = st.slider("Minimum population", 10_000, 200_000, 50_000, 10_000, key="exp_minpop")
     source_df = sod if not sod.empty else branches
+    if demographics.empty:
+        st.warning(
+            "Demographics are unavailable, so minimum population filtering cannot be applied. "
+            "Load Census demographics to activate this filter."
+        )
 
     with st.spinner("Identifying expansion opportunities..."):
-        exp = identify_expansion_opportunities(source_df, demographics, target_bank, min_population=min_pop)
+        exp = identify_expansion_opportunities(
+            source_df,
+            demographics,
+            target_bank,
+            min_population=min_pop if not demographics.empty else 0,
+        )
 
     if exp.empty:
         st.info(f"No zero-presence counties found with population >= {min_pop:,}.")

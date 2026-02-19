@@ -21,6 +21,8 @@ from shared_components import (
     load_all_national_data,
     render_analysis_help,
     export_button,
+    render_sidebar,
+    load_all_data,
 )
 from branch_hub.analysis.strategy_brief import (
     build_market_strategy_dataset,
@@ -29,6 +31,11 @@ from branch_hub.analysis.strategy_brief import (
 )
 
 setup_page("Executive Strategy Brief")
+sidebar_cfg = render_sidebar()
+if sidebar_cfg.get("load_clicked"):
+    with st.spinner(f"Loading data for {sidebar_cfg['state']}..."):
+        loaded = load_all_data(sidebar_cfg)
+    st.sidebar.success(f"Loaded {len(loaded['branches']):,} branches")
 cfg = get_cfg()
 
 st.markdown('<p class="main-header">Executive Strategy Brief Builder</p>', unsafe_allow_html=True)
@@ -169,12 +176,13 @@ render_analysis_help(
     ],
 )
 
-k1, k2, k3, k4, k5 = st.columns(5)
+k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("Markets Analyzed", f"{summary.get('total_markets', 0):,}")
 k2.metric("Presence Markets", f"{summary.get('target_presence_markets', 0):,}")
 k3.metric("Zero-Presence Markets", f"{summary.get('zero_presence_markets', 0):,}")
 k4.metric("High Priority (>=70)", f"{summary.get('high_priority_markets', 0):,}")
-k5.metric("Branch vs Deposit Share", f"{summary.get('global_branch_share_pct', 0):.2f}% / {summary.get('global_deposit_share_pct', 0):.2f}%")
+k5.metric("Branch Share", f"{summary.get('global_branch_share_pct', 0):.2f}%")
+k6.metric("Deposit Share", f"{summary.get('global_deposit_share_pct', 0):.2f}%")
 
 st.markdown("---")
 st.subheader("Priority Market Actions")
