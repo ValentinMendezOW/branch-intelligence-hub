@@ -37,10 +37,18 @@ uncertainty bands, top drivers, comparable branches, and gross vs net (cannibali
 
 from branch_hub.models.denovo import DeNovoModel
 from branch_hub.backtests.denovo_backtest import run_denovo_backtest
+from branch_hub.collectors.tract_demographics import TractDemographicsCollector, DEFAULT_TRACT_DEMO_PATH
 
 branches = data["branches"]
 sod = data.get("sod_filtered", data.get("sod", pd.DataFrame()))
 demographics = data["demographics"]
+DEFAULT_DENOVO_DEPOSIT_CAP_MILLIONS = 25.0
+DEFAULT_DEMOGRAPHIC_FEATURE_YEAR = 2026
+DEMOGRAPHIC_MODE_OPTIONS = {
+    "Static Snapshot (legacy)": "static",
+    "Historical County-Year Features (2016-2026)": "historical_county",
+    "Historical County + Tract Features (2016-2026)": "historical_tract",
+}
 
 
 def _fmt_money(value: float) -> str:
@@ -56,6 +64,16 @@ _FEATURE_LABELS = {
     "ta_hhi": "Trade-Area HHI",
     "ta_dist_weighted_intensity": "Distance-Weighted Competitive Intensity",
     "ta_total_deposits": "Trade-Area Deposits",
+    "hist_county_population": "Historical County Population (as-of year)",
+    "hist_county_median_income": "Historical County Median Household Income (as-of year)",
+    "hist_county_avg_household_income": "Historical County Average Household Income (as-of year)",
+    "hist_county_population_growth_1y": "County Population Growth (1Y)",
+    "hist_county_population_growth_3y": "County Population Growth (3Y)",
+    "hist_county_median_income_growth_1y": "County Median Income Growth (1Y)",
+    "hist_county_median_income_growth_3y": "County Median Income Growth (3Y)",
+    "hist_tract_population": "Historical Tract Population (as-of year)",
+    "hist_tract_median_income": "Historical Tract Median Household Income (as-of year)",
+    "hist_tract_avg_household_income": "Historical Tract Average Household Income (as-of year)",
 }
 
 
@@ -81,6 +99,10 @@ def _render_forecast_output(fc: dict, title: str):
 
     st.markdown(f"### {title}")
     traj = fc["trajectory"]
+    fy = fc.get("feature_year")
+    if fy:
+        mode_txt = "Projected" if int(fy) >= 2027 else "Historical/Actual"
+        st.caption(f"Feature year used: **{fy}** ({mode_txt} demographic inputs)")
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Yr-1 P50", _fmt_money(traj[1]["p50"]))
@@ -178,12 +200,51 @@ render_analysis_help(
     ],
 )
 
+tm1, tm2 = st.columns(2)
+with tm1:
+    dn_feature_mode_label = st.selectbox(
+        "Independent Variable Mode",
+        list(DEMOGRAPHIC_MODE_OPTIONS.keys()),
+        key="dn_feature_mode_label",
+        help="Historical modes use as-of-year demographics from the tract dataset to reduce temporal leakage.",
+    )
+with tm2:
+    dn_feature_year = st.slider(
+        "As-of Year for Features",
+        min_value=2016,
+        max_value=2031,
+        value=DEFAULT_DEMOGRAPHIC_FEATURE_YEAR,
+        step=1,
+        key="dn_feature_year",
+        help="2031 uses projected demographics for forward scenario analysis.",
+    )
+feature_mode = DEMOGRAPHIC_MODE_OPTIONS[dn_feature_mode_label]
+if dn_feature_year >= 2027:
+    st.caption("Using projected demographic scenario inputs for feature construction.")
+
 if st.button("Train De Novo Model", type="primary"):
     with st.spinner("Training de novo forecasting model..."):
-        model = DeNovoModel(branches, sod, demographics, cfg["target_bank"], cfg["ta_radius"])
+        temporal_provider = (
+            TractDemographicsCollector(str(DEFAULT_TRACT_DEMO_PATH))
+            if feature_mode in {"historical_county", "historical_tract"}
+            else None
+        )
+        model = DeNovoModel(
+            branches,
+            sod,
+            demographics,
+            cfg["target_bank"],
+            cfg["ta_radius"],
+            temporal_demo_provider=temporal_provider,
+            feature_year=dn_feature_year if temporal_provider is not None else None,
+            use_tract_features=feature_mode == "historical_tract",
+            state_name=cfg["state"],
+        )
         result = model.train()
         st.session_state["dn_model"] = model
         st.session_state["dn_train"] = result
+        st.session_state["dn_train_feature_mode"] = feature_mode
+        st.session_state["dn_train_feature_year"] = dn_feature_year
 
 if "dn_train" in st.session_state:
     res = st.session_state["dn_train"]
@@ -207,6 +268,10 @@ if "dn_train" in st.session_state:
             imp_df = pd.DataFrame(sorted(imp.items(), key=lambda x: -x[1]), columns=["Feature", "Importance"])
             fig = px.bar(imp_df, x="Importance", y="Feature", orientation="h", title="Feature Importance")
             st.plotly_chart(fig, use_container_width=True)
+        st.caption(
+            f"Trained mode: **{st.session_state.get('dn_train_feature_mode', 'static')}**, "
+            f"feature year: **{st.session_state.get('dn_train_feature_year', 'N/A')}**"
+        )
 
 # --- Forecast for a location ---
 st.markdown("---")
@@ -228,6 +293,18 @@ if "dn_model" not in st.session_state:
     st.stop()
 
 model = st.session_state["dn_model"]
+
+forecast_feature_year = st.slider(
+    "Forecast Demographic Scenario Year",
+    min_value=2016,
+    max_value=2031,
+    value=int(st.session_state.get("dn_train_feature_year", DEFAULT_DEMOGRAPHIC_FEATURE_YEAR)),
+    step=1,
+    key="dn_forecast_feature_year",
+    help="Controls historical/projected independent variables used at forecast time.",
+)
+if forecast_feature_year >= 2027:
+    st.caption("Forecast is using projected tract/county demographics.")
 
 default_scope = branches.dropna(subset=["latitude", "longitude"])
 target_scope = default_scope[
@@ -258,7 +335,7 @@ with tab_coords:
 
     if st.button("Generate Coordinate Forecast"):
         with st.spinner("Generating 5-year forecast..."):
-            forecast = model.forecast(lat, lon)
+            forecast = model.forecast(lat, lon, feature_year=forecast_feature_year)
             st.session_state["dn_forecast_coords"] = forecast
 
     if "dn_forecast_coords" in st.session_state:
@@ -294,7 +371,7 @@ with tab_county:
 
             if st.button("Generate County Forecast"):
                 with st.spinner("Generating county-centered forecast..."):
-                    fc = model.forecast(centroid_lat, centroid_lon)
+                    fc = model.forecast(centroid_lat, centroid_lon, feature_year=forecast_feature_year)
                     fc["selected_county"] = selected_county
                     fc["selected_county_centroid"] = {"latitude": centroid_lat, "longitude": centroid_lon}
                     st.session_state["dn_forecast_county"] = fc
@@ -317,6 +394,7 @@ render_analysis_help(
     ],
     limits=[
         "Historical de novo identification is heuristic-based and may miss edge cases.",
+        "Default first-year deposit cap is $25M. This helps reduce false de novo detections caused by acquisitions or branch consolidations that transfer a large deposit base on day one.",
     ],
 )
 
@@ -325,15 +403,61 @@ st.markdown("""
 the model, and compare against actual outcomes.
 """)
 
+bt1, bt2 = st.columns(2)
+with bt1:
+    bt_mode_label = st.selectbox(
+        "Backtest Independent Variable Mode",
+        list(DEMOGRAPHIC_MODE_OPTIONS.keys()),
+        index=1,
+        key="dn_bt_mode_label",
+        help="Historical modes use as-of-year independent variables by opening year.",
+    )
+with bt2:
+    bt_rolling = st.checkbox(
+        "Rolling As-of-Year Backtest",
+        value=True,
+        key="dn_bt_rolling",
+        help="Train one model per opening year using only information available up to that year.",
+    )
+bt_mode = DEMOGRAPHIC_MODE_OPTIONS[bt_mode_label]
+
+apply_deposit_cap = st.checkbox(
+    "Apply first-year deposit cap filter",
+    value=True,
+    key="dn_bt_apply_deposit_cap",
+    help="When enabled, candidate de novo openings above the selected first-year deposit threshold are excluded.",
+)
+deposit_cap_millions = st.number_input(
+    "Max first-year deposits for detected de novos ($M)",
+    min_value=1.0,
+    max_value=500.0,
+    value=DEFAULT_DENOVO_DEPOSIT_CAP_MILLIONS,
+    step=1.0,
+    key="dn_bt_deposit_cap_millions",
+    disabled=not apply_deposit_cap,
+)
+selected_deposit_cap = float(deposit_cap_millions) * 1_000_000 if apply_deposit_cap else None
+if selected_deposit_cap is None:
+    st.caption("Current de novo filter: no first-year deposit cap.")
+else:
+    st.caption(f"Current de novo filter: first-year deposits <= ${selected_deposit_cap:,.0f}.")
+
 if st.button("Run De Novo Backtest"):
     with st.spinner("Loading multi-year SOD and running backtest..."):
         hist_start = int(cfg.get("hist_start_year", 2020))
         hist_end = int(cfg.get("hist_end_year", 2024))
+        if bt_rolling or bt_mode in {"historical_county", "historical_tract"}:
+            hist_start = min(hist_start, 2016)
         multi_year = load_multi_year_sod(cfg["state"], start_year=hist_start, end_year=hist_end)
         bt = run_denovo_backtest(
             branches, sod, multi_year, demographics,
             target_bank=cfg["target_bank"],
             trade_area_radius=cfg["ta_radius"],
+            max_first_year_deposits=selected_deposit_cap,
+            demographic_mode=bt_mode,
+            tract_demographics_path=str(DEFAULT_TRACT_DEMO_PATH),
+            rolling_backtest=bt_rolling,
+            state_name=cfg["state"],
         )
         st.session_state["dn_backtest"] = bt
 
@@ -344,6 +468,10 @@ if "dn_backtest" in st.session_state:
     else:
         met = bt["metrics"]
         st.markdown(f"**{bt['n_denovos']}** de novo openings detected, **{bt['n_predicted']}** predicted.")
+        st.caption(
+            f"Backtest mode: **{bt.get('demographic_mode', 'static')}** | "
+            f"Rolling: **{bt.get('rolling_backtest', False)}**"
+        )
 
         cols = st.columns(4)
         for i, (key, val) in enumerate(met.items()):
@@ -371,5 +499,10 @@ if "dn_backtest" in st.session_state:
                 max_val = max(preds.loc[mask, actual_col].max(), preds.loc[mask, pred_col].max())
                 fig.add_shape(type="line", x0=0, y0=0, x1=max_val, y1=max_val, line=dict(dash="dash", color="gray"))
                 st.plotly_chart(fig, use_container_width=True)
+
+        train_df = bt.get("train_result", pd.DataFrame())
+        if isinstance(train_df, pd.DataFrame) and not train_df.empty:
+            st.subheader("Training by As-of Year")
+            st.dataframe(train_df, hide_index=True, use_container_width=True)
 
         export_button(preds, "denovo_backtest.csv", "Export Backtest Results")
