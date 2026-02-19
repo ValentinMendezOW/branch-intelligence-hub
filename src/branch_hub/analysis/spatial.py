@@ -7,10 +7,48 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+from geographiclib.geodesic import Geodesic
 
 from branch_hub.geo.distance import haversine_vectorized, get_isochrone
 
 logger = logging.getLogger(__name__)
+
+
+def _ring_area_sq_m(ring_coords: list) -> float:
+    """Compute geodesic area (m^2) of a single linear ring [lon, lat] coords."""
+    if not ring_coords:
+        return 0.0
+    poly = Geodesic.WGS84.Polygon()
+    for lon, lat in ring_coords:
+        if lon is None or lat is None:
+            continue
+        poly.AddPoint(float(lat), float(lon))
+    _, _, area_sq_m = poly.Compute(False, True)
+    return float(abs(area_sq_m))
+
+
+def _geometry_area_sq_m(geometry: dict) -> float:
+    """Compute geodesic area (m^2) for GeoJSON Polygon/MultiPolygon."""
+    if not geometry:
+        return 0.0
+    gtype = geometry.get("type")
+    coords = geometry.get("coordinates", [])
+    if gtype == "Polygon":
+        if not coords:
+            return 0.0
+        outer = _ring_area_sq_m(coords[0])
+        holes = sum(_ring_area_sq_m(r) for r in coords[1:]) if len(coords) > 1 else 0.0
+        return max(0.0, outer - holes)
+    if gtype == "MultiPolygon":
+        total = 0.0
+        for poly in coords:
+            if not poly:
+                continue
+            outer = _ring_area_sq_m(poly[0])
+            holes = sum(_ring_area_sq_m(r) for r in poly[1:]) if len(poly) > 1 else 0.0
+            total += max(0.0, outer - holes)
+        return total
+    return 0.0
 
 
 def drive_time_catchment(
@@ -27,23 +65,35 @@ def drive_time_catchment(
     """
     geojson = None
     radius_miles = minutes * 0.5  # 30 mph avg fallback
+    method = "haversine"
+    area_sq_miles = np.pi * radius_miles ** 2
+    branches_within = pd.DataFrame()
 
     if api_key:
         geojson = get_isochrone(lat, lon, minutes, api_key)
 
     # Find branches within the catchment
     valid = branches_df.dropna(subset=["latitude", "longitude"])
-    if geojson and not valid.empty:
+    if geojson:
         try:
             from shapely.geometry import shape, Point
             polygon = shape(geojson["geometry"])
-            within_mask = valid.apply(
-                lambda r: polygon.contains(Point(r["longitude"], r["latitude"])), axis=1
-            )
-            branches_within = valid[within_mask].copy()
+            if not valid.empty:
+                within_mask = valid.apply(
+                    lambda r: polygon.contains(Point(r["longitude"], r["latitude"])), axis=1
+                )
+                branches_within = valid[within_mask].copy()
+            else:
+                branches_within = pd.DataFrame()
             method = "ors"
-            area_sq_m = geojson.get("properties", {}).get("area", 0)
-            area_sq_miles = area_sq_m / 2_589_988.11
+            # ORS may omit `properties.area`; compute from geometry when missing.
+            area_sq_m = float(geojson.get("properties", {}).get("area") or 0.0)
+            if area_sq_m <= 0:
+                area_sq_m = _geometry_area_sq_m(geojson.get("geometry", {}))
+            if area_sq_m > 0:
+                area_sq_miles = area_sq_m / 2_589_988.11
+            else:
+                area_sq_miles = np.pi * radius_miles ** 2
         except Exception as e:
             logger.warning("Shapely containment check failed: %s, falling back to haversine", e)
             geojson = None
