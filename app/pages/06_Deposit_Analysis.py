@@ -89,6 +89,17 @@ def _with_branch_key(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _with_analysis_age(df: pd.DataFrame) -> pd.DataFrame:
+    """Derive branch age aligned to each observation year when available."""
+    out = df.copy()
+    year = pd.to_numeric(out.get("year", pd.Series(index=out.index, dtype=float)), errors="coerce")
+    opened = pd.to_numeric(out.get("year_opened", pd.Series(index=out.index, dtype=float)), errors="coerce")
+    panel_age = year - opened
+    point_age = pd.to_numeric(out.get("branch_age_years", pd.Series(index=out.index, dtype=float)), errors="coerce")
+    out["analysis_branch_age"] = np.where(panel_age.notna(), panel_age, point_age)
+    return out
+
+
 target_loc_count = int(
     branches["institution_name"].str.contains(target_bank, case=False, na=False).sum()
 ) if "institution_name" in branches.columns else 0
@@ -283,62 +294,188 @@ with tab2:
             )
             st.plotly_chart(fig_box, use_container_width=True)
 
-        # Multi-year cohort trends (only if multi-year data available)
-        if has_multi and "detail_df" in result:
-            st.markdown("---")
-            st.subheader("Cohort Deposit Growth Over Time")
-            render_analysis_help(
-                "Cohort Trend Over Time",
-                "Tracks cohort deposit progression year by year when multi-year SOD is available.",
-                how_to_read=[
-                    "Slope differences highlight which cohorts are compounding faster.",
-                ],
-                limits=[
-                    "Survivorship and reporting changes can affect trend comparability.",
-                ],
-            )
-            detail = result.get("detail_ts_df", result["detail_df"])
-            if "year" in detail.columns:
-                detail = _with_branch_key(detail)
-                cohort_year = detail.groupby(["cohort_label", "year"]).agg(
-                    avg_deposits=("deposits", "mean"),
-                    n_branches=("branch_key", "nunique"),
-                ).reset_index()
-                cohort_year["avg_deposits_M"] = cohort_year["avg_deposits"] / 1e6
-                # Only show cohorts with data in multiple years
-                multi_yr_cohorts = cohort_year.groupby("cohort_label")["year"].nunique()
-                multi_yr_cohorts = multi_yr_cohorts[multi_yr_cohorts > 1].index
-                cohort_year = cohort_year[cohort_year["cohort_label"].isin(multi_yr_cohorts)]
-                if not cohort_year.empty:
-                    fig_trend = px.line(
-                        cohort_year, x="year", y="avg_deposits_M", color="cohort_label",
-                        title="Average Deposits by Cohort Over Time",
-                        labels={"avg_deposits_M": "Avg Deposits ($M)", "year": "Year", "cohort_label": "Cohort"},
-                        markers=True,
-                    )
-                    st.plotly_chart(fig_trend, use_container_width=True)
+        detail_latest = result.get("detail_df", pd.DataFrame()).copy()
+        detail_ts = result.get("detail_ts_df", detail_latest).copy()
+        detail_ts = _with_branch_key(_with_analysis_age(detail_ts))
+        detail_ts = detail_ts.dropna(subset=["cohort_label", "deposits", "analysis_branch_age"])
+        detail_ts = detail_ts[(detail_ts["deposits"] > 0) & (detail_ts["analysis_branch_age"] >= 0)]
+        cohort_order = coh.sort_values("cohort_sort")["cohort_label"].astype(str).tolist()
 
-        # Maturity-adjusted performance
+        # Cohort deposit evolution by branch age
         st.markdown("---")
-        st.subheader("Maturity-Adjusted Performance")
+        st.subheader("Cohort Deposit Evolution (Same Branch Age)")
         render_analysis_help(
-            "Maturity-Adjusted Performance",
-            "Normalizes cohort deposit levels by average age to compare productivity by vintage.",
+            "Cohort Deposit Evolution",
+            "Compares deposits across opening cohorts at matched branch ages.",
             how_to_read=[
-                "Higher deposits per year-of-age can indicate stronger ramp efficiency.",
+                "Scatter shows branch-age observations colored by opening cohort.",
+                "The growth-curve chart smooths this into cohort-level trajectories by age bucket.",
             ],
             limits=[
-                "Age-normalization is simplistic and does not adjust for market mix.",
+                "Historical panel views can still reflect survivorship and branch-mix changes.",
             ],
         )
-        perf = coh[["cohort_label", "n_branches", "avg_deposits", "avg_age", "deposits_per_year_of_age"]].copy()
-        perf["avg_deposits"] = perf["avg_deposits"].apply(lambda x: f"${x/1e6:.1f}M")
-        perf["median_dpy"] = coh["deposits_per_year_of_age"].apply(lambda x: f"${x/1e6:.2f}M/yr")
-        perf["avg_age"] = perf["avg_age"].apply(lambda x: f"{x:.0f} yr")
-        perf["deposits_per_year_of_age"] = perf["deposits_per_year_of_age"].apply(lambda x: f"${x/1e6:.2f}M")
-        perf.columns = ["Cohort", "Branches", "Avg Deposits", "Avg Age", "Deposits/Year of Age", "Perf"]
-        perf = perf.drop(columns=["Perf"])
-        st.dataframe(perf, hide_index=True, use_container_width=True)
+
+        a1, a2, a3 = st.columns(3)
+        with a1:
+            age_cap = st.slider("Max branch age (years)", 5, 80, 40, key="cohort_age_cap")
+        with a2:
+            age_bucket = st.slider("Age bucket width", 1, 5, 2, key="cohort_age_bucket")
+        with a3:
+            min_obs_age = st.slider("Min observations per cohort-age point", 3, 30, 5, key="cohort_age_min_obs")
+
+        age_df = detail_ts[detail_ts["analysis_branch_age"] <= age_cap].copy()
+        age_df["deposits_M"] = age_df["deposits"] / 1e6
+
+        age_scatter = age_df.copy()
+        if len(age_scatter) > 5000:
+            age_scatter = age_scatter.sample(5000, random_state=42)
+        if not age_scatter.empty:
+            fig_age_scatter = px.scatter(
+                age_scatter,
+                x="analysis_branch_age",
+                y="deposits_M",
+                color="cohort_label",
+                opacity=0.35,
+                category_orders={"cohort_label": cohort_order},
+                labels={
+                    "analysis_branch_age": "Branch Age (years)",
+                    "deposits_M": "Deposits ($M)",
+                    "cohort_label": "Opening Cohort",
+                },
+                title="Deposits by Branch Age Colored by Opening Cohort",
+            )
+            fig_age_scatter.update_layout(legend_title_text="Opening Cohort")
+            st.plotly_chart(fig_age_scatter, use_container_width=True)
+
+        age_df["age_bucket"] = (age_df["analysis_branch_age"] // age_bucket) * age_bucket
+        age_curve = age_df.groupby(["cohort_label", "age_bucket"]).agg(
+            avg_deposits=("deposits", "mean"),
+            median_deposits=("deposits", "median"),
+            n_obs=("branch_key", "count"),
+            n_branches=("branch_key", "nunique"),
+        ).reset_index()
+        age_curve = age_curve[age_curve["n_obs"] >= min_obs_age]
+        age_curve["avg_deposits_M"] = age_curve["avg_deposits"] / 1e6
+        age_curve["median_deposits_M"] = age_curve["median_deposits"] / 1e6
+
+        if not age_curve.empty:
+            fig_age_curve = px.line(
+                age_curve,
+                x="age_bucket",
+                y="avg_deposits_M",
+                color="cohort_label",
+                markers=True,
+                category_orders={"cohort_label": cohort_order},
+                labels={"age_bucket": "Branch Age Bucket", "avg_deposits_M": "Avg Deposits ($M)", "cohort_label": "Opening Cohort"},
+                title="Deposit Growth Curve by Opening Cohort",
+            )
+            fig_age_curve.update_layout(legend_title_text="Opening Cohort")
+            st.plotly_chart(fig_age_curve, use_container_width=True)
+        else:
+            st.info("Not enough observations for cohort growth curves under current age filters.")
+
+        # Historical cohort evolution in calendar time
+        if has_multi and "year" in detail_ts.columns:
+            st.markdown("---")
+            st.subheader("Historical Deposit Evolution by Cohort")
+            render_analysis_help(
+                "Historical Cohort Evolution",
+                "Shows how each opening cohort's deposits evolve by calendar year using historical SOD.",
+                how_to_read=[
+                    "Average deposits capture typical branch depth for each cohort.",
+                    "Total deposits show combined productivity plus footprint size effects.",
+                ],
+                limits=[
+                    "Cohort totals can move with branch additions/exits, not only per-branch productivity changes.",
+                ],
+            )
+            cohort_year = detail_ts.groupby(["cohort_label", "year"]).agg(
+                avg_deposits=("deposits", "mean"),
+                total_deposits=("deposits", "sum"),
+                n_branches=("branch_key", "nunique"),
+            ).reset_index()
+            cohort_year = cohort_year[
+                cohort_year.groupby("cohort_label")["year"].transform("nunique") > 1
+            ]
+            cohort_year["avg_deposits_M"] = cohort_year["avg_deposits"] / 1e6
+            cohort_year["total_deposits_B"] = cohort_year["total_deposits"] / 1e9
+            if not cohort_year.empty:
+                t1, t2 = st.tabs(["Average Deposits", "Total Deposits"])
+                with t1:
+                    fig_trend = px.line(
+                        cohort_year,
+                        x="year",
+                        y="avg_deposits_M",
+                        color="cohort_label",
+                        markers=True,
+                        category_orders={"cohort_label": cohort_order},
+                        labels={"avg_deposits_M": "Avg Deposits ($M)", "year": "Year", "cohort_label": "Opening Cohort"},
+                        title="Historical Average Deposits by Cohort",
+                    )
+                    st.plotly_chart(fig_trend, use_container_width=True)
+                with t2:
+                    fig_total = px.line(
+                        cohort_year,
+                        x="year",
+                        y="total_deposits_B",
+                        color="cohort_label",
+                        markers=True,
+                        category_orders={"cohort_label": cohort_order},
+                        labels={"total_deposits_B": "Total Deposits ($B)", "year": "Year", "cohort_label": "Opening Cohort"},
+                        title="Historical Total Deposits by Cohort",
+                    )
+                    st.plotly_chart(fig_total, use_container_width=True)
+
+        # Cohort performance at the same branch age
+        st.markdown("---")
+        st.subheader("Cohort Performance by Branch Age")
+        render_analysis_help(
+            "Cohort Performance by Branch Age",
+            "Benchmarks each cohort against the all-cohort average at the same branch age.",
+            how_to_read=[
+                "Positive values indicate outperformance versus age-matched peers.",
+                "Heatmap highlights which cohorts over/underperform at specific maturity stages.",
+            ],
+            limits=[
+                "This is relative benchmarking and does not remove all market-mix effects.",
+            ],
+        )
+        if not age_curve.empty:
+            age_peer = age_curve.groupby("age_bucket")["avg_deposits"].mean().rename("age_peer_avg")
+            perf_age = age_curve.merge(age_peer, on="age_bucket", how="left")
+            perf_age["vs_age_peer_pct"] = (perf_age["avg_deposits"] / perf_age["age_peer_avg"] - 1) * 100
+
+            heat = perf_age.pivot(index="cohort_label", columns="age_bucket", values="vs_age_peer_pct")
+            heat = heat.reindex(index=[c for c in cohort_order if c in heat.index])
+            if not heat.empty:
+                fig_heat = px.imshow(
+                    heat,
+                    aspect="auto",
+                    color_continuous_scale="RdBu",
+                    labels={"x": "Branch Age Bucket", "y": "Opening Cohort", "color": "Vs Age Peer (%)"},
+                    title="Relative Cohort Performance at Matched Branch Ages",
+                )
+                fig_heat.update_yaxes(autorange="reversed")
+                st.plotly_chart(fig_heat, use_container_width=True)
+
+            perf_summary = perf_age.groupby("cohort_label").agg(
+                avg_vs_age_peer_pct=("vs_age_peer_pct", "mean"),
+                avg_deposits=("avg_deposits", "mean"),
+                median_deposits=("median_deposits", "mean"),
+                age_points=("age_bucket", "nunique"),
+                observations=("n_obs", "sum"),
+            ).reset_index().sort_values("avg_vs_age_peer_pct", ascending=False)
+            perf_display = perf_summary.copy()
+            perf_display["avg_vs_age_peer_pct"] = perf_display["avg_vs_age_peer_pct"].apply(lambda x: f"{x:+.1f}%")
+            perf_display["avg_deposits"] = perf_display["avg_deposits"].apply(lambda x: f"${x/1e6:.1f}M")
+            perf_display["median_deposits"] = perf_display["median_deposits"].apply(lambda x: f"${x/1e6:.1f}M")
+            perf_display.columns = ["Cohort", "Vs Age-Peer Avg", "Avg Deposits", "Median Deposits", "Age Points", "Observations"]
+            st.dataframe(perf_display, hide_index=True, use_container_width=True)
+            export_button(perf_age, "cohort_age_performance.csv", "Export Cohort Age Performance")
+        else:
+            st.info("Cohort age-performance benchmarking requires additional observations.")
+
         export_button(coh, "cohort_analysis.csv")
 
         # Cohort membership transparency
