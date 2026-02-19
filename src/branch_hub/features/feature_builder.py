@@ -151,7 +151,21 @@ def build_market_adjusted_baseline(
 
 def clean_county_name(name: str) -> str:
     """Normalize county name for matching between data sources."""
-    return name.replace(" County", "").split(",")[0].strip().upper()
+    s = str(name).split(",")[0].strip()
+    # Handle county equivalents / naming differences across sources
+    # (e.g., Connecticut planning regions in Census vs SOD short names).
+    suffixes = [
+        " County",
+        " Parish",
+        " Borough",
+        " Census Area",
+        " Municipality",
+        " Planning Region",
+    ]
+    for suffix in suffixes:
+        if s.endswith(suffix):
+            s = s[: -len(suffix)].strip()
+    return s.upper()
 
 
 def compute_per_capita_metrics(
@@ -170,7 +184,7 @@ def compute_per_capita_metrics(
 
     demo = demographics_df.copy()
     demo["county_clean"] = demo["NAME"].apply(clean_county_name)
-    county_agg["county_clean"] = county_agg["county"].str.strip().str.upper()
+    county_agg["county_clean"] = county_agg["county"].apply(clean_county_name)
 
     merged = county_agg.merge(demo, on="county_clean", how="left", suffixes=("", "_demo"))
     # Keep the SOD county name as canonical; drop the demographics duplicate

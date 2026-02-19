@@ -341,6 +341,31 @@ with tab2:
         st.dataframe(perf, hide_index=True, use_container_width=True)
         export_button(coh, "cohort_analysis.csv")
 
+        # Cohort membership transparency
+        st.markdown("---")
+        st.subheader("Cohort Branch Membership")
+        render_analysis_help(
+            "Cohort Branch Membership",
+            "Lists the exact branches included in the selected cohort bar.",
+            how_to_read=[
+                "Rows represent unique branches (latest available record per branch).",
+                "Use this table to validate chart branch counts cohort by cohort.",
+            ],
+        )
+        detail_latest = result.get("detail_df", pd.DataFrame()).copy()
+        if not detail_latest.empty:
+            cohort_options = coh["cohort_label"].astype(str).tolist()
+            selected_cohort = st.selectbox("Cohort to inspect", cohort_options, key="cohort_membership_select")
+            members = detail_latest[detail_latest["cohort_label"].astype(str) == str(selected_cohort)].copy()
+            mcols = [c for c in ["branch_name", "institution_name", "city", "county", "year_opened", "year", "deposits"] if c in members.columns]
+            members = members[mcols].sort_values(["year_opened", "branch_name"] if "year_opened" in members.columns else ["branch_name"])
+            if "deposits" in members.columns:
+                members["deposits"] = members["deposits"].apply(lambda x: f"${x/1e6:.1f}M" if pd.notna(x) else "N/A")
+            st.caption(f"{len(members):,} unique branches in cohort {selected_cohort}.")
+            st.dataframe(members, hide_index=True, use_container_width=True)
+        else:
+            st.info("No cohort membership detail available.")
+
         # Acquisition detection
         st.markdown("---")
         st.subheader("Potential Acquisitions (Bulk Openings)")
