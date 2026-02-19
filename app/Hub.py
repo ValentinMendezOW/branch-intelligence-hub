@@ -98,10 +98,17 @@ else:
     col2.metric("Banks", f"{data['branches']['institution_name'].nunique():,}")
     col3.metric("Counties", f"{data['branches']['county'].nunique():,}")
 
-    target_mask = data["branches"]["institution_name"].str.contains(
-        cfg["target_bank"], case=False, na=False
-    )
-    col4.metric(f"{cfg['target_bank']} Branches", f"{target_mask.sum():,}")
+    sod_ref = data.get("sod_filtered", data.get("sod"))
+    if sod_ref is not None and not sod_ref.empty and "institution_name" in sod_ref.columns:
+        target_mask = sod_ref["institution_name"].str.contains(
+            cfg["target_bank"], case=False, na=False
+        )
+        col4.metric(f"{cfg['target_bank']} Branches (SOD)", f"{target_mask.sum():,}")
+    else:
+        target_mask = data["branches"]["institution_name"].str.contains(
+            cfg["target_bank"], case=False, na=False
+        )
+        col4.metric(f"{cfg['target_bank']} Branches", f"{target_mask.sum():,}")
 
     if not data["sod"].empty and "deposits" in data["sod"].columns:
         total_deps = data["sod"]["deposits"].sum()
@@ -114,7 +121,8 @@ else:
 
     # Quick bank distribution chart
     import plotly.express as px
-    top_banks = data["branches"]["institution_name"].value_counts().head(15)
+    top_source = data.get("sod_filtered", data["branches"])
+    top_banks = top_source["institution_name"].value_counts().head(15)
     fig = px.bar(
         x=top_banks.index, y=top_banks.values,
         title=f"Top 15 Banks by Branch Count in {cfg['state']}",

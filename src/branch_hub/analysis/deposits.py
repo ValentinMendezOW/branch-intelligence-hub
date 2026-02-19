@@ -11,6 +11,35 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def _with_branch_key(df: pd.DataFrame) -> pd.DataFrame:
+    """Create a stable branch key for unique-branch counting across panel rows."""
+    out = df.copy()
+    if "branch_key" in out.columns:
+        return out
+
+    cert = out.get("cert", pd.Series(index=out.index, dtype=object)).astype(str).str.strip()
+    office = pd.to_numeric(out.get("office_number", pd.Series(index=out.index, dtype=float)), errors="coerce")
+    office_str = office.astype("Int64").astype(str)
+    valid = office.notna() & cert.ne("") & cert.ne("nan")
+
+    out["branch_key"] = np.where(valid, cert + "::" + office_str, np.nan)
+
+    # Fallback key when cert/office_number is unavailable.
+    if out["branch_key"].isna().any():
+        fallback = (
+            out.get("institution_name", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("branch_name", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("address", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("city", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+        )
+        out.loc[out["branch_key"].isna(), "branch_key"] = fallback[out["branch_key"].isna()]
+
+    return out
+
+
 def apply_maturity_filters(df: pd.DataFrame) -> pd.DataFrame:
     """Apply maturity-specific filters beyond base SOD filters.
 
@@ -117,19 +146,29 @@ def cohort_analysis(
     """Group branches by opening period with maturity-adjusted metrics."""
     data = df.dropna(subset=["deposits", "year_opened", "branch_age_years"]).copy()
     data = data[(data["deposits"] > 0) & (data["year_opened"] > 1900)]
+    data = _with_branch_key(data)
 
     if data.empty:
         return {"cohort_df": pd.DataFrame()}
 
-    if period == "decade":
-        data["cohort_label"] = (data["year_opened"] // 10 * 10).astype(int).astype(str) + "s"
-        data["cohort_sort"] = data["year_opened"] // 10 * 10
+    has_year = "year" in data.columns and data["year"].notna().any()
+    if has_year:
+        # Summary cohorts should be branch-level, not branch-year row counts.
+        latest = data.sort_values("year").drop_duplicates(subset=["branch_key"], keep="last").copy()
     else:
-        data["cohort_label"] = (data["year_opened"] // 5 * 5).astype(int).astype(str)
-        data["cohort_sort"] = data["year_opened"] // 5 * 5
+        latest = data.copy()
 
-    cohorts = data.groupby(["cohort_label", "cohort_sort"]).agg(
-        n_branches=("deposits", "count"),
+    if period == "decade":
+        latest["cohort_label"] = (latest["year_opened"] // 10 * 10).astype(int).astype(str) + "s"
+        latest["cohort_sort"] = latest["year_opened"] // 10 * 10
+        data["cohort_label"] = (data["year_opened"] // 10 * 10).astype(int).astype(str) + "s"
+    else:
+        latest["cohort_label"] = (latest["year_opened"] // 5 * 5).astype(int).astype(str)
+        latest["cohort_sort"] = latest["year_opened"] // 5 * 5
+        data["cohort_label"] = (data["year_opened"] // 5 * 5).astype(int).astype(str)
+
+    cohorts = latest.groupby(["cohort_label", "cohort_sort"]).agg(
+        n_branches=("branch_key", "nunique"),
         total_deposits=("deposits", "sum"),
         avg_deposits=("deposits", "mean"),
         median_deposits=("deposits", "median"),
@@ -141,7 +180,11 @@ def cohort_analysis(
         cohorts["avg_deposits"] / cohorts["avg_age"].clip(lower=1)
     )
 
-    return {"cohort_df": cohorts, "detail_df": data}
+    return {
+        "cohort_df": cohorts,
+        "detail_df": latest,
+        "detail_ts_df": data,
+    }
 
 
 def detect_acquisitions(
@@ -359,6 +402,7 @@ def create_panel_dataset(
     df["year_opened"] = pd.to_numeric(df.get("year_opened", pd.Series(dtype=float)), errors="coerce")
     df["branch_age_in_year"] = df["year"] - df["year_opened"]
     df["log_deposits"] = np.log1p(df["deposits"].fillna(0).clip(lower=0))
+    df = _with_branch_key(df)
 
     # Cohort decade
     df["cohort_decade"] = (df["year_opened"] // 10 * 10).astype("Int64")

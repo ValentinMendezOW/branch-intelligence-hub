@@ -63,6 +63,46 @@ def _county_col(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _with_branch_key(df: pd.DataFrame) -> pd.DataFrame:
+    """Ensure a stable branch key exists for unique-branch metrics."""
+    out = df.copy()
+    if "branch_key" in out.columns:
+        return out
+
+    cert = out.get("cert", pd.Series(index=out.index, dtype=object)).astype(str).str.strip()
+    office = pd.to_numeric(out.get("office_number", pd.Series(index=out.index, dtype=float)), errors="coerce")
+    office_str = office.astype("Int64").astype(str)
+    valid = office.notna() & cert.ne("") & cert.ne("nan")
+    out["branch_key"] = np.where(valid, cert + "::" + office_str, np.nan)
+
+    if out["branch_key"].isna().any():
+        fallback = (
+            out.get("institution_name", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("branch_name", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("address", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+            + "::"
+            + out.get("city", pd.Series(index=out.index, dtype=object)).astype(str).str.strip().str.upper()
+        )
+        out.loc[out["branch_key"].isna(), "branch_key"] = fallback[out["branch_key"].isna()]
+    return out
+
+
+target_loc_count = int(
+    branches["institution_name"].str.contains(target_bank, case=False, na=False).sum()
+) if "institution_name" in branches.columns else 0
+target_sod_count = int(
+    sod["institution_name"].str.contains(target_bank, case=False, na=False).sum()
+) if "institution_name" in sod.columns else 0
+if target_loc_count and target_sod_count and target_loc_count != target_sod_count:
+    st.info(
+        f"Data note: FDIC Locations shows **{target_loc_count}** branches for {target_bank}, "
+        f"while FDIC SOD shows **{target_sod_count}** deposit-reporting branches for the current year. "
+        "Deposit Analysis charts use the SOD branch universe."
+    )
+
+
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "Maturity Curve", "Cohort Analysis", "Per Capita",
     "Regression Models", "Historical Panel",
@@ -213,16 +253,18 @@ with tab2:
     result = cohort_analysis(cohort_df_input, period=period, min_cohort_size=min_cohort)
     if not result["cohort_df"].empty:
         coh = result["cohort_df"]
+        if has_multi:
+            st.caption("Branch counts are unique branches (latest available year per branch), not branch-year observations.")
 
         # Dual-axis: branch count + avg deposits
         fig = go.Figure()
-        fig.add_trace(go.Bar(x=coh["cohort_label"], y=coh["n_branches"], name="Branches", yaxis="y"))
+        fig.add_trace(go.Bar(x=coh["cohort_label"], y=coh["n_branches"], name="Unique Branches", yaxis="y"))
         fig.add_trace(go.Scatter(
             x=coh["cohort_label"], y=coh["avg_deposits"] / 1e6,
             name="Avg Deposits ($M)", yaxis="y2", mode="lines+markers",
         ))
         fig.update_layout(
-            yaxis=dict(title="Number of Branches"),
+            yaxis=dict(title="Number of Unique Branches"),
             yaxis2=dict(title="Avg Deposits ($M)", overlaying="y", side="right"),
             xaxis_title="Cohort",
             title="Branch Count & Average Deposits by Cohort",
@@ -255,11 +297,12 @@ with tab2:
                     "Survivorship and reporting changes can affect trend comparability.",
                 ],
             )
-            detail = result["detail_df"]
+            detail = result.get("detail_ts_df", result["detail_df"])
             if "year" in detail.columns:
+                detail = _with_branch_key(detail)
                 cohort_year = detail.groupby(["cohort_label", "year"]).agg(
                     avg_deposits=("deposits", "mean"),
-                    n_branches=("deposits", "count"),
+                    n_branches=("branch_key", "nunique"),
                 ).reset_index()
                 cohort_year["avg_deposits_M"] = cohort_year["avg_deposits"] / 1e6
                 # Only show cohorts with data in multiple years
@@ -510,6 +553,7 @@ with tab5:
     else:
         panel = create_panel_dataset(multi_year_sod, demographics)
         if not panel.empty and "year" in panel.columns:
+            panel = _with_branch_key(panel)
             years = sorted(panel["year"].dropna().unique())
             st.success(f"Panel spans {len(years)} years: {int(min(years))}–{int(max(years))} | "
                        f"{len(panel):,} branch-year observations")
@@ -524,19 +568,19 @@ with tab5:
                 total_deposits=("deposits", "sum"),
                 avg_deposits=("deposits", "mean"),
                 median_deposits=("deposits", "median"),
-                n_branches=("deposits", "count"),
+                n_branches=("branch_key", "nunique"),
                 n_banks=("institution_name", "nunique"),
             ).reset_index()
 
             if len(yearly) > 1:
                 fig = go.Figure()
-                fig.add_trace(go.Bar(x=yearly["year"], y=yearly["n_branches"], name="Branches", yaxis="y", opacity=0.6))
+                fig.add_trace(go.Bar(x=yearly["year"], y=yearly["n_branches"], name="Unique Branches", yaxis="y", opacity=0.6))
                 fig.add_trace(go.Scatter(
                     x=yearly["year"], y=yearly["total_deposits"] / 1e9,
                     name="Total Deposits ($B)", yaxis="y2", mode="lines+markers",
                 ))
                 fig.update_layout(
-                    yaxis=dict(title="Branches"),
+                    yaxis=dict(title="Unique Branches"),
                     yaxis2=dict(title="Total Deposits ($B)", overlaying="y", side="right"),
                     xaxis_title="Year",
                     title="Branch Count & Total Deposits Over Time",
@@ -581,7 +625,7 @@ with tab5:
                 )
                 cohort_year = panel.groupby(["cohort_decade", "year"]).agg(
                     avg_deposits=("deposits", "mean"),
-                    n_branches=("deposits", "count"),
+                    n_branches=("branch_key", "nunique"),
                 ).reset_index()
                 cohort_year = cohort_year.dropna(subset=["cohort_decade"])
                 cohort_year["cohort_decade"] = cohort_year["cohort_decade"].astype(str)
@@ -611,8 +655,8 @@ with tab5:
                     ],
                 )
                 first_yr, last_yr = int(min(years)), int(max(years))
-                first = panel[panel["year"] == first_yr].set_index("office_number")[["deposits", "institution_name", "branch_name", "county"]].rename(columns={"deposits": "deposits_first"})
-                last = panel[panel["year"] == last_yr].set_index("office_number")[["deposits"]].rename(columns={"deposits": "deposits_last"})
+                first = panel[panel["year"] == first_yr].set_index("branch_key")[["deposits", "institution_name", "branch_name", "county"]].rename(columns={"deposits": "deposits_first"})
+                last = panel[panel["year"] == last_yr].set_index("branch_key")[["deposits"]].rename(columns={"deposits": "deposits_last"})
                 matched = first.join(last, how="inner").dropna()
                 if not matched.empty:
                     matched["growth_pct"] = ((matched["deposits_last"] - matched["deposits_first"]) / matched["deposits_first"].clip(lower=1) * 100).round(1)
