@@ -21,6 +21,7 @@ from branch_hub.geo.distance import haversine_vectorized
 from branch_hub.features.feature_builder import build_candidate_features
 from branch_hub.optimizers.huff import estimate_cannibalization
 from branch_hub.collectors.fdic import detect_denovo_openings
+from branch_hub.collectors.tract_demographics import TractDemographicsCollector
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,19 @@ FEATURE_COLS = [
     "ta_dist_weighted_intensity", "ta_total_deposits",
 ]
 
+TEMPORAL_FEATURE_COLS = [
+    "hist_county_population",
+    "hist_county_median_income",
+    "hist_county_avg_household_income",
+    "hist_county_population_growth_1y",
+    "hist_county_population_growth_3y",
+    "hist_county_median_income_growth_1y",
+    "hist_county_median_income_growth_3y",
+    "hist_tract_population",
+    "hist_tract_median_income",
+    "hist_tract_avg_household_income",
+]
+
 
 class DeNovoModel:
 
@@ -44,17 +58,123 @@ class DeNovoModel:
         demographics_df: pd.DataFrame,
         target_bank: str,
         trade_area_radius: float = 3.0,
+        temporal_demo_provider: Optional[TractDemographicsCollector] = None,
+        feature_year: Optional[int] = None,
+        use_tract_features: bool = False,
+        state_name: Optional[str] = None,
     ):
         self.branches_df = branches_df
         self.sod_df = sod_df
         self.demographics_df = demographics_df
         self.target_bank = target_bank
         self.ta_radius = trade_area_radius
+        self.temporal_demo_provider = temporal_demo_provider
+        self.feature_year = int(feature_year) if feature_year is not None else None
+        self.use_tract_features = bool(use_tract_features)
+        self.state_name = state_name or self._infer_state_name()
         self.steady_state_model: Optional[GradientBoostingRegressor] = None
         self.ramp_curve: dict = DEFAULT_RAMP.copy()
         self._feature_names: list[str] = []
         self._residual_std: float = 0.0
         self._target_bank_deposit_stats: dict = {}
+
+    def _infer_state_name(self) -> str:
+        if "state" in self.branches_df.columns and self.branches_df["state"].notna().any():
+            return str(self.branches_df["state"].dropna().iloc[0])
+        if "state_abbr" in self.branches_df.columns and self.branches_df["state_abbr"].notna().any():
+            return str(self.branches_df["state_abbr"].dropna().iloc[0])
+        if "state" in self.sod_df.columns and self.sod_df["state"].notna().any():
+            return str(self.sod_df["state"].dropna().iloc[0])
+        if "state_abbr" in self.sod_df.columns and self.sod_df["state_abbr"].notna().any():
+            return str(self.sod_df["state_abbr"].dropna().iloc[0])
+        return ""
+
+    def _attach_temporal_features(self, feat_df: pd.DataFrame, year: Optional[int]) -> pd.DataFrame:
+        """Add historical/projected county+tract demographics for the selected feature year."""
+        if feat_df.empty:
+            return feat_df
+        if self.temporal_demo_provider is None:
+            return feat_df
+        if year is None:
+            return feat_df
+
+        out = feat_df.copy()
+        try:
+            county_demo = self.temporal_demo_provider.get_state_county_demographics(self.state_name, int(year))
+        except Exception as exc:
+            logger.warning("Temporal county demographics unavailable for %s/%s: %s", self.state_name, year, exc)
+            county_demo = pd.DataFrame()
+
+        if not county_demo.empty:
+            county_cols = [
+                "county_fips",
+                "county_clean",
+                "population",
+                "median_income",
+                "avg_household_income",
+                "population_growth_1y",
+                "population_growth_3y",
+                "median_household_income_growth_1y",
+                "median_household_income_growth_3y",
+            ]
+            county_cols = [c for c in county_cols if c in county_demo.columns]
+            county_demo = county_demo[county_cols].copy()
+
+            if "county_fips" not in out.columns:
+                out["county_fips"] = ""
+
+            if "county" in out.columns:
+                out["county_clean"] = out["county"].astype(str).str.replace(" County", "", regex=False).str.strip().str.upper()
+                if "county_clean" in county_demo.columns:
+                    out = out.merge(
+                        county_demo.drop(columns=[c for c in ["county_fips"] if c in county_demo.columns]),
+                        on="county_clean",
+                        how="left",
+                        suffixes=("", "_hist"),
+                    )
+            else:
+                out = self.temporal_demo_provider.assign_points_to_census(out, lat_col="latitude", lon_col="longitude")
+                if "county_fips" in county_demo.columns:
+                    out = out.merge(county_demo, on="county_fips", how="left", suffixes=("", "_hist"))
+
+            rename_map = {
+                "population": "hist_county_population",
+                "median_income": "hist_county_median_income",
+                "avg_household_income": "hist_county_avg_household_income",
+                "population_growth_1y": "hist_county_population_growth_1y",
+                "population_growth_3y": "hist_county_population_growth_3y",
+                "median_household_income_growth_1y": "hist_county_median_income_growth_1y",
+                "median_household_income_growth_3y": "hist_county_median_income_growth_3y",
+            }
+            for src, dst in rename_map.items():
+                if src in out.columns and dst not in out.columns:
+                    out = out.rename(columns={src: dst})
+
+        if self.use_tract_features:
+            try:
+                tract_demo = self.temporal_demo_provider.get_state_tract_year(self.state_name, int(year))
+            except Exception as exc:
+                logger.warning("Temporal tract demographics unavailable for %s/%s: %s", self.state_name, year, exc)
+                tract_demo = pd.DataFrame()
+
+            if not tract_demo.empty:
+                if "tract_fips" not in out.columns:
+                    out = self.temporal_demo_provider.assign_points_to_census(out, lat_col="latitude", lon_col="longitude")
+
+                tract_cols = [c for c in ["tract_fips", "population", "median_household_income", "avg_household_income"] if c in tract_demo.columns]
+                tract_demo = tract_demo[tract_cols].copy()
+                out = out.merge(tract_demo, on="tract_fips", how="left", suffixes=("", "_tract"))
+
+                tract_rename = {
+                    "population": "hist_tract_population",
+                    "median_household_income": "hist_tract_median_income",
+                    "avg_household_income": "hist_tract_avg_household_income",
+                }
+                for src, dst in tract_rename.items():
+                    if src in out.columns and dst not in out.columns:
+                        out = out.rename(columns={src: dst})
+
+        return out
 
     def train(self) -> dict:
         """Train steady-state deposit model on mature branches (age > 5 years)."""
@@ -68,21 +188,37 @@ class DeNovoModel:
             mature = df[df["deposits"] > 0]
 
         candidates = mature[["latitude", "longitude"]].copy().reset_index(drop=True)
+        if "county" in mature.columns:
+            candidates["county"] = mature["county"].astype(str).values[:len(candidates)]
+        if "county_fips" in mature.columns:
+            candidates["county_fips"] = mature["county_fips"].astype(str).values[:len(candidates)]
         candidates["candidate_id"] = range(len(candidates))
         feat = build_candidate_features(
             candidates, self.branches_df, self.demographics_df,
             self.target_bank, self.ta_radius,
         )
+        if "county" in candidates.columns and "county" not in feat.columns:
+            feat = feat.merge(candidates[["candidate_id", "county"]], on="candidate_id", how="left")
+        if "county_fips" in candidates.columns and "county_fips" not in feat.columns:
+            feat = feat.merge(candidates[["candidate_id", "county_fips"]], on="candidate_id", how="left")
+
+        if self.temporal_demo_provider is not None and self.feature_year is not None:
+            feat = self._attach_temporal_features(feat, self.feature_year)
+
         feat["deposits"] = mature["deposits"].values[:len(feat)]
 
         available = [c for c in FEATURE_COLS if c in feat.columns]
-        mask = feat[available + ["deposits"]].notna().all(axis=1)
-        train = feat[mask]
+        available += [c for c in TEMPORAL_FEATURE_COLS if c in feat.columns]
+        available = list(dict.fromkeys(available))
+        if not available:
+            return {"error": "No usable features for de novo model training"}
+        mask = feat["deposits"].notna() & (feat["deposits"] > 0)
+        train = feat[mask].copy()
 
         if len(train) < 20:
             return {"error": f"Only {len(train)} training rows"}
 
-        X = train[available].values
+        X = train[available].apply(pd.to_numeric, errors="coerce").fillna(0).values
         y = np.log1p(train["deposits"].values)
 
         self.steady_state_model = GradientBoostingRegressor(
@@ -141,6 +277,7 @@ class DeNovoModel:
         latitude: float,
         longitude: float,
         years: list[int] = [1, 2, 3, 4, 5],
+        feature_year: Optional[int] = None,
     ) -> dict:
         """Predict deposit trajectory for a proposed new branch.
 
@@ -157,6 +294,9 @@ class DeNovoModel:
             cand, self.branches_df, self.demographics_df,
             self.target_bank, self.ta_radius,
         )
+        eff_year = int(feature_year) if feature_year is not None else self.feature_year
+        if self.temporal_demo_provider is not None and eff_year is not None:
+            feat = self._attach_temporal_features(feat, eff_year)
         available = [c for c in self._feature_names if c in feat.columns]
         if not available:
             return {"error": "Cannot compute features for this location"}
@@ -216,6 +356,7 @@ class DeNovoModel:
             "feature_values": feature_values,
             "target_bank_stats": self._target_bank_deposit_stats,
             "calibration": calibration,
+            "feature_year": eff_year,
         }
 
     def _find_comparables(self, lat: float, lon: float, n: int = 5) -> pd.DataFrame:
