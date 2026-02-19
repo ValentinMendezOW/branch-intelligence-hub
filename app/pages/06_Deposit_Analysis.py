@@ -266,6 +266,7 @@ with tab2:
         coh = result["cohort_df"].copy()
         detail_latest = _with_branch_key(result.get("detail_df", pd.DataFrame()).copy())
         detail_ts_all = _with_branch_key(result.get("detail_ts_df", detail_latest).copy())
+        snapshot_year = result.get("snapshot_year")
 
         # Defensive reconciliation at page level: cohort counts must reflect unique branches.
         if not detail_latest.empty and {"cohort_label", "branch_key"}.issubset(detail_latest.columns):
@@ -288,7 +289,10 @@ with tab2:
             coh = coh.drop(columns=[c for c in ["n_unique_branches_recalc"] if c in coh.columns])
 
         if has_multi:
-            st.caption("Branch counts are unique branches (latest available year per branch), not branch-year observations.")
+            if snapshot_year is not None:
+                st.caption(f"Branch counts use unique branches in the latest loaded year snapshot (**{snapshot_year}**).")
+            else:
+                st.caption("Branch counts use unique branches in the latest loaded-year snapshot.")
 
         # Dual-axis: branch count + avg deposits
         fig = go.Figure()
@@ -305,6 +309,17 @@ with tab2:
             margin=dict(l=40, r=90, t=70, b=40),
         )
         st.plotly_chart(fig, use_container_width=True)
+
+        if not detail_latest.empty and "branch_key" in detail_latest.columns:
+            total_unique_snapshot = int(detail_latest["branch_key"].nunique())
+            displayed_unique = int(coh["n_branches"].sum())
+            if displayed_unique != total_unique_snapshot:
+                st.caption(
+                    f"Snapshot has **{total_unique_snapshot}** unique branches; "
+                    f"currently showing **{displayed_unique}** after min cohort size filter (>= {int(min_cohort)})."
+                )
+            else:
+                st.caption(f"Displayed cohort bars sum to **{displayed_unique}** unique branches in snapshot.")
 
         if "n_branch_year_rows" in coh.columns:
             with st.expander("Show cohort count audit (unique branches vs branch-year observations)"):

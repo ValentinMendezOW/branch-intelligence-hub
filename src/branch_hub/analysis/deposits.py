@@ -152,9 +152,17 @@ def cohort_analysis(
         return {"cohort_df": pd.DataFrame()}
 
     has_year = "year" in data.columns and data["year"].notna().any()
+    snapshot_year = None
     if has_year:
-        # Summary cohorts should be branch-level, not branch-year row counts.
-        latest = data.sort_values("year").drop_duplicates(subset=["branch_key"], keep="last").copy()
+        # Summary cohorts should represent the latest loaded-year snapshot.
+        y = pd.to_numeric(data["year"], errors="coerce")
+        if y.notna().any():
+            snapshot_year = int(y.max())
+            latest = data[y == snapshot_year].copy()
+        else:
+            latest = data.copy()
+        # De-duplicate just in case the same branch appears more than once in that year.
+        latest = latest.sort_values("deposits").drop_duplicates(subset=["branch_key"], keep="last")
     else:
         latest = data.copy()
 
@@ -184,6 +192,7 @@ def cohort_analysis(
         "cohort_df": cohorts,
         "detail_df": latest,
         "detail_ts_df": data,
+        "snapshot_year": snapshot_year,
     }
 
 
