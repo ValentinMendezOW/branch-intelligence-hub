@@ -294,19 +294,6 @@ with tab2:
             else:
                 st.caption("Branch counts use unique branches in the latest loaded-year snapshot.")
 
-        # Box plot: deposit distribution by cohort
-        if "detail_df" in result and not result["detail_df"].empty:
-            detail = result["detail_df"]
-            detail["cohort_label"] = detail["cohort_label"].astype(str)
-            detail["deposits_M"] = detail["deposits"] / 1e6
-            fig_box = px.box(
-                detail, x="cohort_label", y="deposits_M",
-                title="Deposit Distribution by Cohort",
-                labels={"cohort_label": "Cohort", "deposits_M": "Deposits ($M)"},
-            )
-            fig_box.update_xaxes(type="category")
-            st.plotly_chart(fig_box, use_container_width=True)
-
         detail_latest = detail_latest[detail_latest["cohort_label"].isin(set(coh["cohort_label"].astype(str)))]
         detail_ts = detail_ts_all[detail_ts_all["cohort_label"].isin(set(coh["cohort_label"].astype(str)))]
         detail_ts = _with_branch_key(_with_analysis_age(detail_ts))
@@ -488,6 +475,24 @@ with tab2:
             export_button(perf_age, "cohort_age_performance.csv", "Export Cohort Age Performance")
         else:
             st.info("Cohort age-performance benchmarking requires additional observations.")
+
+        # Deposit distribution by cohort (placed below evolution/performance sections)
+        if not detail_latest.empty:
+            st.markdown("---")
+            st.subheader("Deposit Distribution by Cohort")
+            detail = detail_latest.copy()
+            detail["cohort_label"] = detail["cohort_label"].astype(str)
+            detail["deposits_M"] = detail["deposits"] / 1e6
+            fig_box = px.box(
+                detail,
+                x="cohort_label",
+                y="deposits_M",
+                category_orders={"cohort_label": cohort_order},
+                title="Deposit Distribution by Cohort",
+                labels={"cohort_label": "Cohort", "deposits_M": "Deposits ($M)"},
+            )
+            fig_box.update_xaxes(type="category")
+            st.plotly_chart(fig_box, use_container_width=True)
 
         export_button(coh, "cohort_analysis.csv")
 
