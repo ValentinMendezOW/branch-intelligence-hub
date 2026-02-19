@@ -252,8 +252,37 @@ if "gf_backtest" in st.session_state:
         c2.metric("Recall", f"{met['recall']:.1%}")
         c3.metric("Avg Dist to Hit", f"{met['mean_distance_to_hit']:.1f} mi" if not np.isnan(met['mean_distance_to_hit']) else "N/A")
         c4.metric("Lift vs Random", f"{met.get('lift_vs_random', 0):.1f}x" if not np.isnan(met.get('lift_vs_random', 0)) else "N/A")
+        if bt.get("metric_level") == "county":
+            st.caption(
+                "KPI cards use county-level matching (recommended county vs actual opening county). "
+                "Coordinate-level diagnostics are available below."
+            )
 
         st.markdown(f"**{bt['n_actual']}** actual openings found since {bt['as_of_date']}.")
+
+        if bt.get("metrics_point") and bt.get("metrics_county"):
+            with st.expander("Show coordinate vs county metric diagnostics"):
+                diag = pd.DataFrame(
+                    [
+                        {
+                            "Matching Level": "County",
+                            "Hit Rate": bt["metrics_county"].get("hit_rate", np.nan),
+                            "Recall": bt["metrics_county"].get("recall", np.nan),
+                            "Avg Dist to Hit (mi)": bt["metrics_county"].get("mean_distance_to_hit", np.nan),
+                            "Lift vs Random": bt["metrics_county"].get("lift_vs_random", np.nan),
+                            "Matched Counties": bt["metrics_county"].get("matched_counties", np.nan),
+                        },
+                        {
+                            "Matching Level": "Coordinate (radius)",
+                            "Hit Rate": bt["metrics_point"].get("hit_rate", np.nan),
+                            "Recall": bt["metrics_point"].get("recall", np.nan),
+                            "Avg Dist to Hit (mi)": bt["metrics_point"].get("mean_distance_to_hit", np.nan),
+                            "Lift vs Random": bt["metrics_point"].get("lift_vs_random", np.nan),
+                            "Matched Counties": np.nan,
+                        },
+                    ]
+                )
+                st.dataframe(diag, width="stretch")
 
         # Map: recommended vs actual
         recs = bt["recommendations"]
