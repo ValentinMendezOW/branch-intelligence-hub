@@ -263,7 +263,30 @@ with tab2:
 
     result = cohort_analysis(cohort_df_input, period=period, min_cohort_size=min_cohort)
     if not result["cohort_df"].empty:
-        coh = result["cohort_df"]
+        coh = result["cohort_df"].copy()
+        detail_latest = _with_branch_key(result.get("detail_df", pd.DataFrame()).copy())
+        detail_ts_all = _with_branch_key(result.get("detail_ts_df", detail_latest).copy())
+
+        # Defensive reconciliation at page level: cohort counts must reflect unique branches.
+        if not detail_latest.empty and {"cohort_label", "branch_key"}.issubset(detail_latest.columns):
+            unique_counts = (
+                detail_latest.groupby("cohort_label")["branch_key"]
+                .nunique()
+                .rename("n_unique_branches_recalc")
+                .reset_index()
+            )
+            row_counts = (
+                detail_ts_all.groupby("cohort_label")["branch_key"]
+                .count()
+                .rename("n_branch_year_rows")
+                .reset_index()
+            )
+            coh = coh.merge(unique_counts, on="cohort_label", how="left")
+            coh = coh.merge(row_counts, on="cohort_label", how="left")
+            coh["n_branches"] = coh["n_unique_branches_recalc"].fillna(coh["n_branches"])
+            coh = coh[coh["n_branches"] >= int(min_cohort)].copy()
+            coh = coh.drop(columns=[c for c in ["n_unique_branches_recalc"] if c in coh.columns])
+
         if has_multi:
             st.caption("Branch counts are unique branches (latest available year per branch), not branch-year observations.")
 
@@ -283,6 +306,12 @@ with tab2:
         )
         st.plotly_chart(fig, use_container_width=True)
 
+        if "n_branch_year_rows" in coh.columns:
+            with st.expander("Show cohort count audit (unique branches vs branch-year observations)"):
+                audit = coh[["cohort_label", "n_branches", "n_branch_year_rows"]].copy()
+                audit.columns = ["Cohort", "Unique Branches", "Branch-Year Observations"]
+                st.dataframe(audit, hide_index=True, use_container_width=True)
+
         # Box plot: deposit distribution by cohort
         if "detail_df" in result and not result["detail_df"].empty:
             detail = result["detail_df"]
@@ -294,8 +323,8 @@ with tab2:
             )
             st.plotly_chart(fig_box, use_container_width=True)
 
-        detail_latest = result.get("detail_df", pd.DataFrame()).copy()
-        detail_ts = result.get("detail_ts_df", detail_latest).copy()
+        detail_latest = detail_latest[detail_latest["cohort_label"].isin(set(coh["cohort_label"].astype(str)))]
+        detail_ts = detail_ts_all[detail_ts_all["cohort_label"].isin(set(coh["cohort_label"].astype(str)))]
         detail_ts = _with_branch_key(_with_analysis_age(detail_ts))
         detail_ts = detail_ts.dropna(subset=["cohort_label", "deposits", "analysis_branch_age"])
         detail_ts = detail_ts[(detail_ts["deposits"] > 0) & (detail_ts["analysis_branch_age"] >= 0)]
