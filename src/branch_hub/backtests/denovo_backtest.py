@@ -9,6 +9,7 @@ Methodology:
 
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Optional
 
@@ -21,6 +22,13 @@ from branch_hub.collectors.tract_demographics import TractDemographicsCollector
 from branch_hub.utils.evaluation import mape, mae, bias, log_mape
 
 logger = logging.getLogger(__name__)
+
+
+def _supports_parameter(func, param_name: str) -> bool:
+    try:
+        return param_name in inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def run_denovo_backtest(
@@ -97,17 +105,23 @@ def run_denovo_backtest(
                     if demo_snapshot.empty:
                         demo_snapshot = demographics_df
 
-                model = DeNovoModel(
-                    branches_df=branches_df,
-                    sod_df=train_sod,
-                    demographics_df=demo_snapshot,
-                    target_bank=target_bank or "ALL",
-                    trade_area_radius=trade_area_radius,
-                    temporal_demo_provider=temporal_provider,
-                    feature_year=as_of_year if temporal_provider is not None else None,
-                    use_tract_features=use_tract_features,
-                    state_name=effective_state,
-                )
+                model_kwargs = {
+                    "branches_df": branches_df,
+                    "sod_df": train_sod,
+                    "demographics_df": demo_snapshot,
+                    "target_bank": target_bank or "ALL",
+                    "trade_area_radius": trade_area_radius,
+                }
+                if _supports_parameter(DeNovoModel.__init__, "temporal_demo_provider"):
+                    model_kwargs["temporal_demo_provider"] = temporal_provider
+                if _supports_parameter(DeNovoModel.__init__, "feature_year"):
+                    model_kwargs["feature_year"] = as_of_year if temporal_provider is not None else None
+                if _supports_parameter(DeNovoModel.__init__, "use_tract_features"):
+                    model_kwargs["use_tract_features"] = use_tract_features
+                if _supports_parameter(DeNovoModel.__init__, "state_name"):
+                    model_kwargs["state_name"] = effective_state
+
+                model = DeNovoModel(**model_kwargs)
                 train_result = model.train()
                 model_cache[as_of_year] = (model, train_result)
                 train_rows.append(
@@ -124,11 +138,17 @@ def run_denovo_backtest(
             if "error" in train_result:
                 continue
 
-            forecast = model.forecast(
-                row["latitude"],
-                row["longitude"],
-                feature_year=as_of_year if temporal_provider is not None else None,
-            )
+            if temporal_provider is not None and _supports_parameter(model.forecast, "feature_year"):
+                forecast = model.forecast(
+                    row["latitude"],
+                    row["longitude"],
+                    feature_year=as_of_year,
+                )
+            else:
+                forecast = model.forecast(
+                    row["latitude"],
+                    row["longitude"],
+                )
             if "error" in forecast:
                 continue
 
@@ -251,4 +271,3 @@ def _get_deposit_at_age(multi_year: pd.DataFrame, branch_id, target_age: int) ->
         if not closest.empty and abs(float(closest["branch_age_years"].iloc[0]) - target_age) <= 1:
             return float(closest["deposits"].iloc[0])
     return np.nan
-

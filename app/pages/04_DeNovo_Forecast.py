@@ -1,5 +1,6 @@
 """Page 4: De Novo Branch Financial Forecasting."""
 
+import inspect
 import sys
 from pathlib import Path
 _SRC = Path(__file__).resolve().parents[2] / "src"
@@ -90,6 +91,49 @@ def _fmt_number(value) -> str:
     if abs(v) >= 1_000:
         return f"{v:,.2f}"
     return f"{v:.2f}"
+
+
+def _supports_parameter(func, param_name: str) -> bool:
+    try:
+        return param_name in inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _build_denovo_model(
+    branches_df: pd.DataFrame,
+    sod_df: pd.DataFrame,
+    demographics_df: pd.DataFrame,
+    target_bank: str,
+    trade_area_radius: float,
+    temporal_demo_provider,
+    feature_year: int | None,
+    use_tract_features: bool,
+    state_name: str,
+):
+    kwargs = {}
+    if _supports_parameter(DeNovoModel.__init__, "temporal_demo_provider"):
+        kwargs["temporal_demo_provider"] = temporal_demo_provider
+    if _supports_parameter(DeNovoModel.__init__, "feature_year"):
+        kwargs["feature_year"] = feature_year if temporal_demo_provider is not None else None
+    if _supports_parameter(DeNovoModel.__init__, "use_tract_features"):
+        kwargs["use_tract_features"] = use_tract_features
+    if _supports_parameter(DeNovoModel.__init__, "state_name"):
+        kwargs["state_name"] = state_name
+    return DeNovoModel(
+        branches_df,
+        sod_df,
+        demographics_df,
+        target_bank,
+        trade_area_radius,
+        **kwargs,
+    )
+
+
+def _forecast_with_optional_year(model: DeNovoModel, latitude: float, longitude: float, feature_year: int | None):
+    if feature_year is not None and _supports_parameter(model.forecast, "feature_year"):
+        return model.forecast(latitude, longitude, feature_year=feature_year)
+    return model.forecast(latitude, longitude)
 
 
 def _render_forecast_output(fc: dict, title: str):
@@ -229,16 +273,16 @@ if st.button("Train De Novo Model", type="primary"):
             if feature_mode in {"historical_county", "historical_tract"}
             else None
         )
-        model = DeNovoModel(
+        model = _build_denovo_model(
             branches,
             sod,
             demographics,
             cfg["target_bank"],
             cfg["ta_radius"],
-            temporal_demo_provider=temporal_provider,
-            feature_year=dn_feature_year if temporal_provider is not None else None,
-            use_tract_features=feature_mode == "historical_tract",
-            state_name=cfg["state"],
+            temporal_provider,
+            dn_feature_year,
+            feature_mode == "historical_tract",
+            cfg["state"],
         )
         result = model.train()
         st.session_state["dn_model"] = model
@@ -335,7 +379,7 @@ with tab_coords:
 
     if st.button("Generate Coordinate Forecast"):
         with st.spinner("Generating 5-year forecast..."):
-            forecast = model.forecast(lat, lon, feature_year=forecast_feature_year)
+            forecast = _forecast_with_optional_year(model, lat, lon, forecast_feature_year)
             st.session_state["dn_forecast_coords"] = forecast
 
     if "dn_forecast_coords" in st.session_state:
@@ -371,7 +415,7 @@ with tab_county:
 
             if st.button("Generate County Forecast"):
                 with st.spinner("Generating county-centered forecast..."):
-                    fc = model.forecast(centroid_lat, centroid_lon, feature_year=forecast_feature_year)
+                    fc = _forecast_with_optional_year(model, centroid_lat, centroid_lon, forecast_feature_year)
                     fc["selected_county"] = selected_county
                     fc["selected_county_centroid"] = {"latitude": centroid_lat, "longitude": centroid_lon}
                     st.session_state["dn_forecast_county"] = fc
