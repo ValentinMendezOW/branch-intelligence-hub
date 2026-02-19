@@ -294,48 +294,17 @@ with tab2:
             else:
                 st.caption("Branch counts use unique branches in the latest loaded-year snapshot.")
 
-        # Dual-axis: branch count + avg deposits
-        fig = go.Figure()
-        fig.add_trace(go.Bar(x=coh["cohort_label"], y=coh["n_branches"], name="Unique Branches", yaxis="y"))
-        fig.add_trace(go.Scatter(
-            x=coh["cohort_label"], y=coh["avg_deposits"] / 1e6,
-            name="Avg Deposits ($M)", yaxis="y2", mode="lines+markers",
-        ))
-        fig.update_layout(
-            yaxis=dict(title="Number of Unique Branches"),
-            yaxis2=dict(title="Avg Deposits ($M)", overlaying="y", side="right"),
-            xaxis_title="Cohort",
-            title="Branch Count & Average Deposits by Cohort",
-            margin=dict(l=40, r=90, t=70, b=40),
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-        if not detail_latest.empty and "branch_key" in detail_latest.columns:
-            total_unique_snapshot = int(detail_latest["branch_key"].nunique())
-            displayed_unique = int(coh["n_branches"].sum())
-            if displayed_unique != total_unique_snapshot:
-                st.caption(
-                    f"Snapshot has **{total_unique_snapshot}** unique branches; "
-                    f"currently showing **{displayed_unique}** after min cohort size filter (>= {int(min_cohort)})."
-                )
-            else:
-                st.caption(f"Displayed cohort bars sum to **{displayed_unique}** unique branches in snapshot.")
-
-        if "n_branch_year_rows" in coh.columns:
-            with st.expander("Show cohort count audit (unique branches vs branch-year observations)"):
-                audit = coh[["cohort_label", "n_branches", "n_branch_year_rows"]].copy()
-                audit.columns = ["Cohort", "Unique Branches", "Branch-Year Observations"]
-                st.dataframe(audit, hide_index=True, use_container_width=True)
-
         # Box plot: deposit distribution by cohort
         if "detail_df" in result and not result["detail_df"].empty:
             detail = result["detail_df"]
+            detail["cohort_label"] = detail["cohort_label"].astype(str)
             detail["deposits_M"] = detail["deposits"] / 1e6
             fig_box = px.box(
                 detail, x="cohort_label", y="deposits_M",
                 title="Deposit Distribution by Cohort",
                 labels={"cohort_label": "Cohort", "deposits_M": "Deposits ($M)"},
             )
+            fig_box.update_xaxes(type="category")
             st.plotly_chart(fig_box, use_container_width=True)
 
         detail_latest = detail_latest[detail_latest["cohort_label"].isin(set(coh["cohort_label"].astype(str)))]
@@ -521,6 +490,44 @@ with tab2:
             st.info("Cohort age-performance benchmarking requires additional observations.")
 
         export_button(coh, "cohort_analysis.csv")
+
+        # Branch cohort summary (moved below, near membership for better narrative flow)
+        st.markdown("---")
+        st.subheader("Branch Count & Average Deposits by Cohort")
+        cohort_x = coh["cohort_label"].astype(str)
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=cohort_x, y=coh["n_branches"], name="Unique Branches", yaxis="y"))
+        fig.add_trace(go.Scatter(
+            x=cohort_x, y=coh["avg_deposits"] / 1e6,
+            name="Avg Deposits ($M)", yaxis="y2", mode="lines+markers",
+        ))
+        fig.update_layout(
+            yaxis=dict(title="Number of Unique Branches"),
+            yaxis2=dict(title="Avg Deposits ($M)", overlaying="y", side="right"),
+            xaxis_title="Cohort",
+            title="Branch Count & Average Deposits by Cohort",
+            margin=dict(l=40, r=90, t=70, b=40),
+        )
+        fig.update_xaxes(type="category")
+        st.plotly_chart(fig, use_container_width=True)
+
+        if not detail_latest.empty and "branch_key" in detail_latest.columns:
+            total_unique_snapshot = int(detail_latest["branch_key"].nunique())
+            displayed_unique = int(coh["n_branches"].sum())
+            if displayed_unique != total_unique_snapshot:
+                st.caption(
+                    f"Snapshot has **{total_unique_snapshot}** unique branches; "
+                    f"currently showing **{displayed_unique}** after min cohort size filter (>= {int(min_cohort)})."
+                )
+            else:
+                st.caption(f"Displayed cohort bars sum to **{displayed_unique}** unique branches in snapshot.")
+
+        if "n_branch_year_rows" in coh.columns:
+            with st.expander("Show cohort count audit (unique branches vs branch-year observations)"):
+                audit = coh[["cohort_label", "n_branches", "n_branch_year_rows"]].copy()
+                audit["cohort_label"] = audit["cohort_label"].astype(str)
+                audit.columns = ["Cohort", "Unique Branches", "Branch-Year Observations"]
+                st.dataframe(audit, hide_index=True, use_container_width=True)
 
         # Cohort membership transparency
         st.markdown("---")
