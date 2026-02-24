@@ -51,6 +51,7 @@ def _render_hub_overview_text():
 | **Deposit Analysis** | Maturity curves, cohort analysis, per-capita metrics, OLS/GBM regression |
 | **Trade Area & Spatial** | Drive-time isochrones, cannibalization detection, fair-share, expansion |
 | **Whitespace & Opportunity** | Banking deserts, coverage gaps, opportunity scoring, competitive threats |
+| **Branch Network Optimization** | MSA-level branch/deposit share S-curves, branch deficit targeting, saturation diagnostics |
 | **National Strategy Insights** | National benchmarks, concentration diagnostics, growth white-space, bank-specific strategy signals |
 | **Executive Strategy Brief** | Auto-generated strategic narrative with evidence tables, risks, and action priorities |
 

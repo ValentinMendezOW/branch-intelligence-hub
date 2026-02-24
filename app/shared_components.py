@@ -102,7 +102,7 @@ html, body, [data-testid="stAppViewContainer"]{
    Hub | Strategy Models | Performance/Spatial | National/Executive */
 [data-testid="stSidebarNav"] ul li:nth-child(1),
 [data-testid="stSidebarNav"] ul li:nth-child(5),
-[data-testid="stSidebarNav"] ul li:nth-child(9){
+[data-testid="stSidebarNav"] ul li:nth-child(10){
   border-bottom:1px solid #b8c8db;
   margin-bottom:.4rem;
   padding-bottom:.4rem;
