@@ -855,10 +855,12 @@ else:
     focus_gap = gap_df[gap_df["msa_name"] == focus_msa]
     if not focus_gap.empty:
         fr = focus_gap.iloc[0]
-        deficit = int(fr.get("branch_deficit", 0))
-        years_est = fr.get("years_to_target_at_trend", np.nan)
-        current_dep = float(fr.get("current_deposit_share_pct", 0.0))
-        target_dep = float(fr.get("target_deposit_share_pct", 0.0))
+        deficit_raw = pd.to_numeric(pd.Series([fr.get("branch_deficit", np.nan)]), errors="coerce").iloc[0]
+        deficit_known = pd.notna(deficit_raw)
+        deficit = int(round(float(deficit_raw))) if deficit_known else 0
+        years_est = pd.to_numeric(pd.Series([fr.get("years_to_target_at_trend", np.nan)]), errors="coerce").iloc[0]
+        current_dep = pd.to_numeric(pd.Series([fr.get("current_deposit_share_pct", np.nan)]), errors="coerce").iloc[0]
+        target_dep = pd.to_numeric(pd.Series([fr.get("target_deposit_share_pct", np.nan)]), errors="coerce").iloc[0]
         basis = str(fr.get("target_basis_rank", ""))
         if basis == "manual":
             basis_txt = "manual target"
@@ -878,16 +880,20 @@ else:
             years_txt = "already at/above target" if float(years_est) <= 0.05 else f"~{float(years_est):.1f} years at current trend"
         else:
             years_txt = "timing unclear at current trend (flat/negative share trend)"
-        if deficit > 0:
+        if not deficit_known:
+            delta_txt = "has insufficient data to estimate branch deficit"
+        elif deficit > 0:
             delta_txt = f"needs ~{deficit} net additional branch(es)"
         elif deficit < 0:
             delta_txt = f"is already above modeled requirement by ~{abs(deficit)} branch(es)"
         else:
             delta_txt = "is at modeled branch requirement"
+        current_dep_txt = f"{current_dep:.2f}%" if pd.notna(current_dep) else "N/A"
+        target_dep_txt = f"{target_dep:.2f}%" if pd.notna(target_dep) else "N/A"
         st.info(
             f"For **{focus_msa}**, **{target_bank}** currently {delta_txt} to meet "
-            f"the target deposit share (**{target_dep:.2f}%**, basis: **{basis_txt}**). "
-            f"Current deposit share: **{current_dep:.2f}%**. "
+            f"the target deposit share (**{target_dep_txt}**, basis: **{basis_txt}**). "
+            f"Current deposit share: **{current_dep_txt}**. "
             f"Branch requirement method: **{method_txt}** (S-curve R²: **{curve_txt}**). "
             f"This is an as-of-now equivalence; exact site placement is not solved in this section. "
             f"Expected timing: **{years_txt}**."
