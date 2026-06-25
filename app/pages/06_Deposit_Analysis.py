@@ -134,13 +134,19 @@ with tab1:
         ],
     )
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
     with col1:
         scope = st.radio("Scope", ["All Banks", "Target Bank Only"], horizontal=True, key="mat_scope")
     with col2:
         log_scale = st.checkbox("Log-scale deposits", value=False)
     with col3:
         remove_outliers = st.checkbox("Remove outliers (5-95%)", value=True)
+    with col4:
+        show_bank_labels = st.checkbox(
+            "Show bank labels",
+            value=False,
+            help="Labels every bubble with the bank name. Useful for focused samples; messy for large markets.",
+        )
 
     mat_df = sod.copy()
     if scope == "Target Bank Only":
@@ -154,11 +160,51 @@ with tab1:
         if not scatter_result["scatter_df"].empty:
             sdf = scatter_result["scatter_df"]
             y_col = scatter_result["y_col"]
+            sdf = sdf.copy()
+            sdf["bank_label"] = sdf.get(
+                "institution_name",
+                pd.Series("Unknown bank", index=sdf.index, dtype=object),
+            ).fillna("Unknown bank")
+            sdf["branch_label"] = sdf.get(
+                "branch_name",
+                pd.Series("Unknown branch", index=sdf.index, dtype=object),
+            ).fillna("Unknown branch")
+            sdf["city_label"] = sdf.get(
+                "city",
+                pd.Series("", index=sdf.index, dtype=object),
+            ).fillna("")
+            sdf["county_label"] = sdf.get(
+                "county",
+                pd.Series("", index=sdf.index, dtype=object),
+            ).fillna("")
+            sdf["deposits_millions_display"] = pd.to_numeric(sdf["deposits"], errors="coerce") / 1e6
 
             fig = px.scatter(
                 sdf, x="branch_age_years", y=y_col,
+                text="bank_label" if show_bank_labels else None,
+                custom_data=[
+                    "bank_label",
+                    "branch_label",
+                    "city_label",
+                    "county_label",
+                    "branch_age_years",
+                    "deposits_millions_display",
+                ],
                 opacity=0.4, labels={"branch_age_years": "Branch Age (years)", y_col: y_col.replace("_", " ").title()},
                 title=f"Deposits vs Branch Age (n={scatter_result['n_branches']:,})",
+            )
+            fig.update_traces(
+                hovertemplate=(
+                    "<b>%{customdata[0]}</b><br>"
+                    "Branch: %{customdata[1]}<br>"
+                    "City: %{customdata[2]}<br>"
+                    "County: %{customdata[3]}<br>"
+                    "Branch age: %{customdata[4]:.1f} years<br>"
+                    "Deposits: $%{customdata[5]:,.1f}M"
+                    "<extra></extra>"
+                ),
+                textposition="top center",
+                textfont=dict(size=10),
             )
             z = np.polyfit(sdf["branch_age_years"], sdf[y_col], 1)
             x_line = np.linspace(sdf["branch_age_years"].min(), sdf["branch_age_years"].max(), 100)

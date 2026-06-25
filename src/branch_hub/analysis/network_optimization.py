@@ -451,6 +451,98 @@ def invert_curve_for_branch_share(target_deposit_share_pct: float, curve_fit: di
     return float(np.clip(x * 100.0, 0.0, 100.0))
 
 
+def curve_confidence_band(curve_fit: dict[str, Any]) -> str:
+    """Classify S-curve fit confidence into High / Medium / Low."""
+    if not curve_fit or not curve_fit.get("ok"):
+        return "Low"
+    r2 = pd.to_numeric(pd.Series([curve_fit.get("r2", np.nan)]), errors="coerce").iloc[0]
+    slope = pd.to_numeric(pd.Series([curve_fit.get("slope", np.nan)]), errors="coerce").iloc[0]
+    n_obs = int(curve_fit.get("n_obs", 0) or 0)
+    if not np.isfinite(r2) or not np.isfinite(slope) or slope <= 0 or n_obs < 10:
+        return "Low"
+    if r2 >= 0.25 and n_obs >= 40:
+        return "High"
+    if r2 >= 0.10 and n_obs >= 20:
+        return "Medium"
+    return "Low"
+
+
+def classify_top5_posture(history_df: pd.DataFrame) -> dict[str, Any]:
+    """Classify target bank posture vs top-5 threshold over time."""
+    out = {
+        "posture_class": "insufficient_history",
+        "posture_message": "Insufficient history to assess top-5 posture.",
+        "posture_headline": "Limited historical context",
+        "posture_evidence": "Not enough target-bank yearly observations in the selected scope.",
+        "posture_implication": "Treat current signal as point-in-time only.",
+        "years_in_top5": 0,
+        "years_observed": 0,
+        "top5_buffer_pp_start": np.nan,
+        "top5_buffer_pp_current": np.nan,
+        "top5_buffer_pp_change": np.nan,
+    }
+    if history_df.empty:
+        return out
+
+    h = history_df.copy().sort_values("year")
+    years_observed = int(len(h))
+    years_in_top5 = int((pd.to_numeric(h["rank"], errors="coerce") <= 5).sum())
+    start_buffer = pd.to_numeric(pd.Series([h.iloc[0].get("top5_buffer_pp", np.nan)]), errors="coerce").iloc[0]
+    end_buffer = pd.to_numeric(pd.Series([h.iloc[-1].get("top5_buffer_pp", np.nan)]), errors="coerce").iloc[0]
+    buffer_change = end_buffer - start_buffer if pd.notna(start_buffer) and pd.notna(end_buffer) else np.nan
+    current_rank = int(pd.to_numeric(pd.Series([h.iloc[-1].get("rank", np.nan)]), errors="coerce").fillna(999).iloc[0])
+    current_in_top5 = current_rank <= 5
+    ever_outside = bool((pd.to_numeric(h["rank"], errors="coerce") > 5).any())
+    almost_always_top5 = years_observed >= 2 and years_in_top5 >= max(1, years_observed - 1)
+
+    if current_in_top5 and almost_always_top5 and pd.notna(end_buffer) and end_buffer <= 0.15 and pd.notna(buffer_change) and buffer_change < 0:
+        posture_class = "top5_buffer_compressed"
+        headline = "Top-5 retained, but the safety buffer is compressed."
+        evidence = f"Top-5 in {years_in_top5}/{years_observed} years; latest buffer to cutoff is {end_buffer:+.2f} pp."
+        implication = "Defend current rank and monitor competitive gains closely in near-term planning."
+    elif current_in_top5 and ever_outside and pd.notna(end_buffer) and end_buffer >= 0:
+        posture_class = "top5_recovered"
+        headline = "Recovered into top-5 after a temporary dip."
+        evidence = f"Latest rank is #{current_rank}; top-5 in {years_in_top5}/{years_observed} years."
+        implication = "Prioritize sustainment actions to keep rank resilience."
+    elif current_in_top5 and pd.notna(buffer_change) and buffer_change < -0.10:
+        posture_class = "top5_retained_buffer_shrinking"
+        headline = "Top-5 retained, but buffer is shrinking."
+        evidence = f"Buffer moved {buffer_change:+.2f} pp over the observed period."
+        implication = "Defensive optimization should focus on preserving buffer, not only rank."
+    elif current_in_top5 and pd.notna(buffer_change) and buffer_change > 0.10:
+        posture_class = "top5_retained_buffer_improving"
+        headline = "Top-5 retained and buffer is improving."
+        evidence = f"Buffer improved {buffer_change:+.2f} pp over the observed period."
+        implication = "Current strategy appears effective; selective growth can be opportunistic."
+    elif not current_in_top5 and pd.notna(buffer_change) and buffer_change > 0.10:
+        posture_class = "outside_top5_closing_gap"
+        headline = "Outside top-5, but closing the gap."
+        evidence = f"Latest rank is #{current_rank}; buffer improved {buffer_change:+.2f} pp."
+        implication = "Momentum exists; targeted branch/deposit productivity actions may achieve entry."
+    else:
+        posture_class = "outside_top5_losing_ground"
+        headline = "Outside top-5 and losing relative ground."
+        evidence = f"Latest rank is #{current_rank}; buffer change is {buffer_change:+.2f} pp." if pd.notna(buffer_change) else f"Latest rank is #{current_rank}."
+        implication = "Requires stronger corrective strategy before expansion assumptions."
+
+    out.update(
+        {
+            "posture_class": posture_class,
+            "posture_message": headline,
+            "posture_headline": headline,
+            "posture_evidence": evidence,
+            "posture_implication": implication,
+            "years_in_top5": years_in_top5,
+            "years_observed": years_observed,
+            "top5_buffer_pp_start": start_buffer,
+            "top5_buffer_pp_current": end_buffer,
+            "top5_buffer_pp_change": buffer_change,
+        }
+    )
+    return out
+
+
 def _top_list(df: pd.DataFrame, col: str, n: int = 5) -> list[str]:
     if df.empty:
         return []
@@ -509,7 +601,7 @@ def _project_deposit_shares(msa_hist: pd.DataFrame, horizon_years: int = 5) -> p
 def compute_gap_analysis(
     panel_df: pd.DataFrame,
     target_bank: str,
-    target_mode: str = "beat_6th",
+    target_mode: str = "beat_5th",
     manual_target_share: float | None = None,
     margin_pct: float = 0.25,
     horizon_years: int = 5,
@@ -598,14 +690,16 @@ def compute_gap_analysis(
         if target_mode == "manual" and manual_target_share is not None:
             target_share = float(manual_target_share)
             target_basis_rank = "manual"
-        elif target_mode == "beat_5th":
-            target_share = float(fifth_share + margin_pct)
-            target_basis_rank = "5"
-        else:
+        elif target_mode == "beat_6th":
             target_share = float(sixth_share + margin_pct)
             target_basis_rank = "6"
+        else:
+            target_share = float(fifth_share + margin_pct)
+            target_basis_rank = "5"
 
         target_share = float(np.clip(target_share, 0.1, 95.0))
+        share_gap_pp = float(target_share - current_deposit_share)
+        within_target_tolerance = bool(abs(share_gap_pp) <= 0.05)
 
         target_series = msa_hist[msa_hist["_inst_norm"] == target_norm].sort_values("year")
         if len(target_series) >= 2:
@@ -616,17 +710,59 @@ def compute_gap_analysis(
         else:
             slope_target_dep = 0.0
 
-        if current_deposit_share >= target_share:
+        if current_deposit_share >= target_share or within_target_tolerance:
             years_to_target = 0.0
         elif slope_target_dep > 0:
             years_to_target = float((target_share - current_deposit_share) / slope_target_dep)
         else:
             years_to_target = np.nan
 
+        # Build yearly top-5 buffer history for posture classification.
+        hist_rows: list[dict[str, Any]] = []
+        for yr, yg in msa_hist.groupby("year"):
+            ys = yg.sort_values("deposit_share_pct", ascending=False).reset_index(drop=True)
+            if ys.empty:
+                continue
+            ys["rank"] = np.arange(1, len(ys) + 1)
+            top5_cut = float(ys.iloc[4]["deposit_share_pct"]) if len(ys) >= 5 else float(ys["deposit_share_pct"].max())
+            y_target = ys[ys["_inst_norm"] == target_norm]
+            if y_target.empty:
+                continue
+            yt = y_target.iloc[0]
+            dep_share = float(yt["deposit_share_pct"])
+            hist_rows.append(
+                {
+                    "year": int(yr),
+                    "rank": int(yt["rank"]),
+                    "deposit_share_pct": dep_share,
+                    "branch_share_pct": float(yt["branch_share_pct"]),
+                    "branch_count": int(round(float(yt["branch_count"]))),
+                    "top5_cutoff_pct": top5_cut,
+                    "top5_buffer_pp": dep_share - top5_cut,
+                }
+            )
+        target_hist = pd.DataFrame(hist_rows).sort_values("year") if hist_rows else pd.DataFrame()
+        posture = classify_top5_posture(target_hist)
+
+        top5_buffer_pp_current = float(current_deposit_share - fifth_share)
+        top5_buffer_pp_change = posture.get("top5_buffer_pp_change", np.nan)
+        if pd.isna(top5_buffer_pp_change) and pd.notna(posture.get("top5_buffer_pp_start", np.nan)):
+            top5_buffer_pp_change = float(top5_buffer_pp_current - posture["top5_buffer_pp_start"])
+
+        # If there is no current footprint, force posture to explicit no-footprint framing.
+        if target_row.empty:
+            posture["posture_class"] = "no_current_footprint"
+            posture["posture_message"] = "No current footprint in selected MSA."
+            posture["posture_headline"] = "No current footprint in selected MSA."
+            posture["posture_evidence"] = "Target bank has no branches/deposit share in the latest year for this market."
+            posture["posture_implication"] = "Entry strategy should be treated as greenfield in this MSA."
+            top5_buffer_pp_change = np.nan
+
         curve_fit = fit_s_curve_logit(msa_hist[["branch_share_pct", "deposit_share_pct"]])
         curve_r2 = float(curve_fit.get("r2", np.nan)) if curve_fit.get("ok") else np.nan
         curve_slope = float(curve_fit.get("slope", np.nan)) if curve_fit.get("ok") else np.nan
         curve_n_obs = int(curve_fit.get("n_obs", 0)) if curve_fit.get("ok") else 0
+        confidence_band = curve_confidence_band(curve_fit)
 
         # Reliability guard:
         # Use S-curve inversion only when shape is usable (positive slope + minimum fit quality).
@@ -639,19 +775,23 @@ def compute_gap_analysis(
             and curve_n_obs >= 20
         )
 
-        required_branch_method = "s_curve"
-        if curve_usable:
-            required_branch_share = invert_curve_for_branch_share(target_share, curve_fit)
+        if within_target_tolerance:
+            required_branch_method = "at_target_tolerance"
+            required_branch_share = float(current_branch_share)
         else:
-            required_branch_share = np.nan
-
-        if not np.isfinite(required_branch_share):
-            required_branch_method = "proportional_fallback"
-            if current_deposit_share > 0 and current_branch_share > 0:
-                required_branch_share = current_branch_share * (target_share / current_deposit_share)
+            required_branch_method = "s_curve"
+            if curve_usable:
+                required_branch_share = invert_curve_for_branch_share(target_share, curve_fit)
             else:
-                # No reliable current footprint to scale from: use parity approximation.
-                required_branch_share = target_share
+                required_branch_share = np.nan
+
+            if not np.isfinite(required_branch_share):
+                required_branch_method = "proportional_fallback"
+                if current_deposit_share > 0 and current_branch_share > 0:
+                    required_branch_share = current_branch_share * (target_share / current_deposit_share)
+                else:
+                    # No reliable current footprint to scale from: use parity approximation.
+                    required_branch_share = target_share
         required_branch_share = float(np.clip(required_branch_share, 0.0, 100.0))
 
         market_branches = int(round(float(current["total_branches"].max()))) if "total_branches" in current.columns else 0
@@ -686,6 +826,15 @@ def compute_gap_analysis(
                 "target_basis_rank": target_basis_rank,
                 "target_deposit_share_slope_pp_per_year": slope_target_dep,
                 "years_to_target_at_trend": years_to_target,
+                "top5_buffer_pp_current": top5_buffer_pp_current,
+                "top5_buffer_pp_change": top5_buffer_pp_change,
+                "years_in_top5": int(posture.get("years_in_top5", 0)),
+                "years_observed": int(posture.get("years_observed", 0)),
+                "posture_class": posture.get("posture_class", ""),
+                "posture_message": posture.get("posture_message", ""),
+                "posture_headline": posture.get("posture_headline", ""),
+                "posture_evidence": posture.get("posture_evidence", ""),
+                "posture_implication": posture.get("posture_implication", ""),
                 "required_branch_share_pct": required_branch_share,
                 "required_branch_count": required_branch_count,
                 "branch_deficit": branch_deficit,
@@ -696,6 +845,7 @@ def compute_gap_analysis(
                 "curve_r2": curve_r2,
                 "curve_n_obs": curve_n_obs,
                 "curve_usable": bool(curve_usable),
+                "curve_confidence_band": confidence_band,
                 "required_branch_method": required_branch_method,
             }
         )
