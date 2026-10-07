@@ -14,12 +14,12 @@ if str(_APP_DIR) not in sys.path:
     sys.path.insert(0, str(_APP_DIR))
 
 import streamlit as st
-from shared_components import setup_page, render_sidebar, load_all_data, HUB_CSS
+from shared_components import setup_page, render_sidebar, load_all_data, render_data_notes
 
 setup_page()
 
 st.markdown('<p class="main-header">Overview</p>', unsafe_allow_html=True)
-st.markdown("**State-level snapshot and quick access to all analysis modules**")
+st.caption("Market intelligence. Network decisions. A clearer view of where to grow.")
 
 cfg = render_sidebar()
 
@@ -29,48 +29,73 @@ if cfg["load_clicked"]:
     st.sidebar.success(f"Loaded {len(data['branches']):,} branches")
     st.session_state["hub_show_overview"] = False
 
+render_data_notes()
+
 
 def _render_hub_overview_text():
-    st.markdown("---")
-    st.markdown("""
-### Getting Started
+    st.markdown('''
+<div class="hub-hero">
+  <span class="eyebrow">Branch network intelligence</span>
+  <h2>See the market.<br>Shape your network.</h2>
+  <p>Connect market opportunity, branch performance and deposit potential
+  in one workspace for your next network decision.</p>
+</div>''', unsafe_allow_html=True)
+    st.subheader("Getting started")
+    steps = [
+        ("01 / Set your market", "Choose a state and target bank in the sidebar."),
+        ("02 / Load your data", "Start with the latest available releases, or add a historical range."),
+        ("03 / Explore a decision", "Open an analysis below. Your market selections stay with you."),
+    ]
+    for column, (title, description) in zip(st.columns(3), steps):
+        with column:
+            st.markdown(f'<div class="hub-step"><strong>{title}</strong><p>{description}</p></div>', unsafe_allow_html=True)
+    st.subheader("Your analysis workspace")
+    groups = [
+        ("Understand the market", [
+            ("01_Market_Overview", "Market Overview", "Market size, county rankings and the competitive landscape."),
+            ("06_Deposit_Analysis", "Deposit Analysis", "Maturity curves, opening cohorts and historical deposit performance."),
+            ("09_National_Strategy_Insights", "National Strategy Insights", "Benchmark your bank against the national market."),
+        ]),
+        ("Shape the network", [
+            ("02_Greenfield_Openings", "Greenfield Openings", "Find and rank new locations, then backtest the opportunity."),
+            ("03_Brownfield_Closings", "Brownfield Closings", "Compare closure, relocation and reformatting scenarios."),
+            ("04_DeNovo_Forecast", "De Novo Forecast", "Estimate deposit potential and the path to branch maturity."),
+            ("08_Branch_Network_Optimization", "Branch Network Optimization", "Translate MSA market position into network scenarios."),
+        ]),
+        ("Prioritize action", [
+            ("05_Performance_Clusters", "Performance Clusters", "Compare local performance and identify branch priorities."),
+            ("07_Trade_Area_Spatial", "Trade Area & Spatial", "Explore catchments, overlap and expansion opportunities."),
+            ("08_Whitespace_Opportunity", "Whitespace & Opportunity", "Spot coverage gaps and underserved markets."),
+            ("10_Executive_Strategy_Brief", "Executive Strategy Brief", "Turn evidence into a focused set of strategic actions."),
+        ]),
+    ]
+    for column, (title, modules) in zip(st.columns(3), groups):
+        with column:
+            with st.container(border=True):
+                st.markdown(f"**{title}**")
+                for path, label, description in modules:
+                    if hasattr(st, "page_link"):
+                        st.page_link(f"pages/{path}.py", label=label)
+                    else:
+                        st.markdown(f"**{label}**")
+                    st.caption(description)
+    with st.expander("Data sources & methodology", expanded=False):
+        st.markdown("""
+**Sources:** FDIC locations and Summary of Deposits; Census ACS 5-year demographics;
+BEA county GDP; Zillow home values; OpenRouteService drive times; and the supplied
+tract-level demographic series. The sidebar's **Data sources & freshness** footnote
+shows actual reporting periods and retrieval status after loading.
 
-1. Select a **State** and enter the **Target Bank** name in the sidebar.
-2. Click **Load Data** (first load fetches from FDIC + Census; subsequent loads use local cache).
-3. Navigate to the pages in the sidebar to explore all analysis modules.
+**Spatial catchments** use ORS drive-time isochrones when available, with an identified
+straight-line circular fallback. Model feature engineering uses the configured radius
+for consistent cross-market calibration.
 
-### Capabilities
+**De novo detection** uses establishment history and excludes bulk acquisitions.
+**Cannibalization** uses a Huff/gravity estimate with distance decay; calibrate decay
+and capture assumptions to the bank's observed behavior.
 
-| Page | What It Does |
-|------|-------------|
-| **Market Overview** | State-level metrics, county rankings, competitive landscape, LMI/CRA |
-| **Greenfield Openings** | Recommend top-N new branch locations with backtest vs actual openings |
-| **Brownfield Closings** | Close / relocate / reformat recommendations with scenario modeling |
-| **De Novo Forecast** | Enter an address to predict 5-year deposit trajectory with uncertainty |
-| **Performance Clusters** | Market-adjusted baselines, geographic clusters, posture recommendations |
-| **Deposit Analysis** | Maturity curves, cohort analysis, per-capita metrics, OLS/GBM regression |
-| **Trade Area & Spatial** | Drive-time isochrones, cannibalization detection, fair-share, expansion |
-| **Whitespace & Opportunity** | Banking deserts, coverage gaps, opportunity scoring, competitive threats |
-| **Branch Network Optimization** | MSA-level branch/deposit share S-curves, branch deficit targeting, saturation diagnostics |
-| **National Strategy Insights** | National benchmarks, concentration diagnostics, growth white-space, bank-specific strategy signals |
-| **Executive Strategy Brief** | Auto-generated strategic narrative with evidence tables, risks, and action priorities |
-
-### Data Sources
-
-- **FDIC** branch locations + Summary of Deposits (SOD 2024)
-- **Census ACS** 5-year demographics (2022)
-- **BEA** county GDP (optional)
-- **Zillow** county home value index (ZHVI)
-- **OpenRouteService** drive-time isochrones (optional)
-
-### Assumptions & Limitations
-
-- **Distance**: Uses haversine (straight-line) unless ORS key provided for drive-time.
-- **Spatial catchments**: Uses ORS drive-time isochrones when available; falls back to haversine circle if ORS is unavailable.
-- **Model trade areas**: Greenfield/Brownfield/De Novo/Performance feature engineering uses a configurable circular-radius approximation (default 3 mi) for consistent cross-market calibration.
-- **De novo detection**: Heuristic-based (new establishments, excluding bulk acquisitions).
-- **Cannibalization**: Huff/gravity estimate with distance decay; calibrate decay and capture assumptions to match bank-specific branch behavior.
-- **Models**: GBM (Gradient Boosting Machine) on cross-sectional data captures non-linear patterns in historical observations; apply additional calibration for local conditions, timing, and execution effects before decisioning.
+**Models:** GBM means Gradient Boosting Machine. Apply additional calibration for
+local conditions, timing and execution effects before making a network decision.
 """)
 
 # Landing page content

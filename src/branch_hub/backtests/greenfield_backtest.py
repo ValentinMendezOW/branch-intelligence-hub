@@ -10,7 +10,7 @@ Methodology:
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 import numpy as np
@@ -32,12 +32,21 @@ def run_greenfield_backtest(
     top_n: int = 20,
     match_radius_miles: float = 3.0,
     trade_area_radius: float = 3.0,
+    *,
+    as_of_date: Optional[date] = None,
 ) -> dict:
     """Run greenfield backtest.
 
+    An explicit cutoff is used exactly; lookback_years remains the CLI default.
     Returns dict with metrics, recommended sites, actual openings, and matches.
     """
-    as_of_date = datetime.now() - timedelta(days=lookback_years * 365)
+    if as_of_date is None:
+        as_of_date = datetime.now() - timedelta(days=lookback_years * 365)
+    else:
+        as_of_date = pd.Timestamp(as_of_date).normalize().to_pydatetime()
+        if as_of_date.date() >= date.today():
+            raise ValueError("Backtest cutoff must be before today.")
+        lookback_years = (date.today() - as_of_date.date()).days / 365
     as_of_year = as_of_date.year
 
     logger.info(

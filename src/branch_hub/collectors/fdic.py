@@ -10,7 +10,8 @@ from typing import List, Optional
 import pandas as pd
 import requests
 
-from branch_hub.utils.caching import cache_get, cache_put
+from branch_hub.utils.caching import cache_get, cache_put, stale_cache, SOURCE_CACHE_TTL
+from branch_hub.collectors.releases import get_release
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,13 @@ def _normalize_object_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _with_sod_age(df: pd.DataFrame) -> pd.DataFrame:
+    """Historical deposit ages use the observation year, including cached rows."""
+    if not df.empty and {"year", "year_opened"}.issubset(df.columns):
+        df["branch_age_years"] = pd.to_numeric(df["year"], errors="coerce") - pd.to_numeric(df["year_opened"], errors="coerce")
+    return df
+
+
 class FDICCollector:
     """Fetch branch data from FDIC locations API."""
 
@@ -32,7 +40,7 @@ class FDICCollector:
     def get_state_branches(self, state_name: str, use_cache: bool = True) -> pd.DataFrame:
         cache_key = f"fdic_branches_{state_name}"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
                 return cached
 
@@ -51,7 +59,7 @@ class FDICCollector:
                 resp = requests.get(self.BASE_URL, params=params, timeout=30)
                 resp.raise_for_status()
                 data = resp.json()
-                if "data" not in data or not data["data"]:
+                if not data["data"]:
                     break
                 for rec in data["data"]:
                     all_data.append(rec.get("data", rec))
@@ -59,9 +67,9 @@ class FDICCollector:
                     break
                 params["offset"] += params["limit"]
                 time.sleep(0.3)
-            except Exception as e:
-                logger.error("FDIC branch fetch error: %s", e)
-                break
+            except Exception:
+                logger.error("FDIC branch fetch failed; incomplete response discarded")
+                return stale_cache(cache_key) if use_cache else pd.DataFrame()
 
         df = pd.DataFrame(all_data)
         if df.empty:
@@ -99,7 +107,7 @@ class FDICCollector:
         """Fetch all US branch locations from FDIC locations API."""
         cache_key = "fdic_branches_national"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
                 return cached
 
@@ -117,7 +125,7 @@ class FDICCollector:
                 resp = requests.get(self.BASE_URL, params=params, timeout=45)
                 resp.raise_for_status()
                 data = resp.json()
-                if "data" not in data or not data["data"]:
+                if not data["data"]:
                     break
                 for rec in data["data"]:
                     all_data.append(rec.get("data", rec))
@@ -125,9 +133,9 @@ class FDICCollector:
                     break
                 params["offset"] += params["limit"]
                 time.sleep(0.2)
-            except Exception as e:
-                logger.error("FDIC national branch fetch error: %s", e)
-                break
+            except Exception:
+                logger.error("FDIC national branch fetch failed; incomplete response discarded")
+                return stale_cache(cache_key) if use_cache else pd.DataFrame()
 
         df = pd.DataFrame(all_data)
         if df.empty:
@@ -168,13 +176,14 @@ class FDICSODCollector:
     BASE_URL = "https://api.fdic.gov/banks/sod"
 
     def get_state_sod(
-        self, state_name: str, year: int = 2024, use_cache: bool = True,
+        self, state_name: str, year: Optional[int] = None, use_cache: bool = True,
     ) -> pd.DataFrame:
+        year = int(year) if year is not None else int(get_release("fdic")["year"])
         cache_key = f"fdic_sod_{state_name}_{year}"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
-                return cached
+                return _with_sod_age(cached)
 
         logger.info("Fetching SOD for %s year %d", state_name, year)
         params = {
@@ -192,19 +201,19 @@ class FDICSODCollector:
                 resp = requests.get(self.BASE_URL, params=params, timeout=60)
                 resp.raise_for_status()
                 data = resp.json()
-                if "data" not in data or not data["data"]:
+                if not data["data"]:
                     break
                 all_records.extend(item["data"] for item in data["data"])
                 if len(data["data"]) < params["limit"]:
                     break
                 params["offset"] += params["limit"]
                 time.sleep(0.2)
-            except Exception as e:
-                logger.error("SOD fetch error: %s", e)
-                break
+            except Exception:
+                logger.error("SOD fetch failed; incomplete response discarded")
+                return _with_sod_age(stale_cache(cache_key)) if use_cache else pd.DataFrame()
 
         if not all_records:
-            return pd.DataFrame()
+            return _with_sod_age(stale_cache(cache_key)) if use_cache else pd.DataFrame()
 
         df = pd.DataFrame(all_records)
         df = df.rename(columns={
@@ -223,9 +232,7 @@ class FDICSODCollector:
         df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
         df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
         df["established_date"] = pd.to_datetime(df["established_date"], errors="coerce")
-        df["branch_age_years"] = df["established_date"].apply(
-            lambda x: datetime.now().year - x.year if pd.notna(x) else None
-        )
+        df["branch_age_years"] = pd.to_numeric(df["year"], errors="coerce") - df["established_date"].dt.year
         df["year_opened"] = df["established_date"].dt.year
         df["service_type"] = pd.to_numeric(df["service_type"], errors="coerce")
         df["is_denovo"] = pd.to_numeric(df["is_denovo"], errors="coerce")
@@ -238,14 +245,15 @@ class FDICSODCollector:
         return df
 
     def get_all_sod(
-        self, year: int = 2024, use_cache: bool = True,
+        self, year: Optional[int] = None, use_cache: bool = True,
     ) -> pd.DataFrame:
         """Fetch national Summary of Deposits (SOD) for a given year."""
+        year = int(year) if year is not None else int(get_release("fdic")["year"])
         cache_key = f"fdic_sod_national_{year}"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
-                return cached
+                return _with_sod_age(cached)
 
         logger.info("Fetching national SOD for year %d", year)
         params = {
@@ -263,19 +271,19 @@ class FDICSODCollector:
                 resp = requests.get(self.BASE_URL, params=params, timeout=60)
                 resp.raise_for_status()
                 data = resp.json()
-                if "data" not in data or not data["data"]:
+                if not data["data"]:
                     break
                 all_records.extend(item["data"] for item in data["data"])
                 if len(data["data"]) < params["limit"]:
                     break
                 params["offset"] += params["limit"]
                 time.sleep(0.2)
-            except Exception as e:
-                logger.error("National SOD fetch error: %s", e)
-                break
+            except Exception:
+                logger.error("National SOD fetch failed; incomplete response discarded")
+                return _with_sod_age(stale_cache(cache_key)) if use_cache else pd.DataFrame()
 
         if not all_records:
-            return pd.DataFrame()
+            return _with_sod_age(stale_cache(cache_key)) if use_cache else pd.DataFrame()
 
         df = pd.DataFrame(all_records)
         df = df.rename(columns={
@@ -294,9 +302,7 @@ class FDICSODCollector:
         df["latitude"] = pd.to_numeric(df["latitude"], errors="coerce")
         df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
         df["established_date"] = pd.to_datetime(df["established_date"], errors="coerce")
-        df["branch_age_years"] = df["established_date"].apply(
-            lambda x: datetime.now().year - x.year if pd.notna(x) else None
-        )
+        df["branch_age_years"] = pd.to_numeric(df["year"], errors="coerce") - df["established_date"].dt.year
         df["year_opened"] = df["established_date"].dt.year
         df["service_type"] = pd.to_numeric(df["service_type"], errors="coerce")
         df["is_denovo"] = pd.to_numeric(df["is_denovo"], errors="coerce")
@@ -316,7 +322,8 @@ class FDICSODCollector:
     ) -> pd.DataFrame:
         """Load SOD for multiple years (for ramp-up curve fitting)."""
         if years is None:
-            years = [2024, 2023, 2022, 2021, 2020]
+            latest = int(get_release("fdic")["year"])
+            years = list(range(latest, latest - 5, -1))
         frames = []
         for yr in years:
             df = self.get_state_sod(state_name, yr, use_cache)
@@ -324,7 +331,12 @@ class FDICSODCollector:
                 frames.append(df)
         if not frames:
             return pd.DataFrame()
-        return pd.concat(frames, ignore_index=True)
+        result = pd.concat(frames, ignore_index=True)
+        result.attrs["delivery"] = "stale fallback" if any(f.attrs.get("delivery") == "stale fallback" for f in frames) else "loaded"
+        dates = [f.attrs["retrieved_at"] for f in frames if f.attrs.get("retrieved_at")]
+        if dates:
+            result.attrs["retrieved_at"] = min(dates)
+        return result
 
 
 def apply_sod_filters(df: pd.DataFrame) -> pd.DataFrame:

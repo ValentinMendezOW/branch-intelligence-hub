@@ -292,7 +292,7 @@ def build_msa_share_panels(
 
     sod_source = multi_year_sod_df.copy() if not multi_year_sod_df.empty else sod_df.copy()
     sod_source["year"] = pd.to_numeric(
-        sod_source.get("year", pd.Series(index=sod_source.index, dtype=float)).fillna(2024),
+        sod_source.get("year", pd.Series(index=sod_source.index, dtype=float)),
         errors="coerce",
     )
     sod_source = sod_source[sod_source["year"].notna()].copy()

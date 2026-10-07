@@ -22,6 +22,8 @@ from shared_components import (
     export_button,
     render_sidebar,
     load_all_data,
+    available_sod_years,
+    render_data_notes,
 )
 from branch_hub.features.feature_builder import calculate_hhi
 from branch_hub.analysis.distance_benchmark import (
@@ -74,7 +76,7 @@ render_analysis_help(
     ],
 )
 
-year = st.selectbox("National SOD Year", [2024], index=0, key="nat_sod_year")
+year = st.selectbox("National SOD Year", available_sod_years(), index=0, key="nat_sod_year")
 st.text_input(
     "National Page Target Bank (pre-load)",
     value=st.session_state.get("nat_target_bank", sidebar_target_bank),
@@ -92,6 +94,7 @@ if st.button("Load National Data (This Page)", type="primary"):
     st.success(f"Loaded {len(nat['branches']):,} national branches and {len(nat['sod']):,} SOD records.")
 
 nat_data = get_national_data()
+render_data_notes()
 if not nat_data:
     st.info("Click **Load National Data** to run national analyses.")
     st.stop()

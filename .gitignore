@@ -7,3 +7,5 @@ data/cache/*.parquet
 dist/
 build/
 .pytest_cache/
+.playwright-cli/
+output/playwright/

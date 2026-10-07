@@ -14,6 +14,7 @@ import numpy as np
 import plotly.express as px
 import folium
 from streamlit_folium import st_folium
+from backtest_controls import render_greenfield_cutoff
 
 from shared_components import (
     setup_page,
@@ -218,28 +219,32 @@ render_analysis_help(
     ],
     limits=[
         "Backtest uses available historical snapshots and spatial matching radius assumptions.",
+        "The cutoff filters branch establishment dates; it does not automatically reconstruct historical deposits or demographics. Later source vintages may introduce look-ahead bias.",
     ],
 )
 
-st.markdown(f"""
-**Methodology**: Freeze data as of **{cfg['as_of_date']}**, train the greenfield model,
-generate top-N recommendations, then compare against actual openings by {cfg['target_bank']}
-in the period since then.
-""")
+cutoff = render_greenfield_cutoff()
+st.markdown(
+    f"**Comparison:** Recommendations from the pre-{cutoff:%d %b %Y} branch network "
+    f"vs. recorded openings by **{cfg['target_bank']}** from that date onward. "
+    "Uses the loaded deposit and demographic data; see limitations above."
+)
+backtest_context = (cutoff.isoformat(), cfg["state"], cfg["target_bank"], cfg["top_n"], cfg["ta_radius"], data.get("sod_year"))
+if st.session_state.get("gf_backtest_context") != backtest_context:
+    st.session_state.pop("gf_backtest", None)
 
 if st.button("Run Backtest"):
     with st.spinner("Running greenfield backtest..."):
-        from datetime import datetime
-        lookback = (datetime.now().date() - cfg["as_of_date"]).days / 365
         bt = run_greenfield_backtest(
             branches, sod, demographics,
             cfg["target_bank"],
-            lookback_years=max(1, int(lookback)),
+            as_of_date=cutoff,
             top_n=cfg["top_n"],
             match_radius_miles=3.0,
             trade_area_radius=cfg["ta_radius"],
         )
         st.session_state["gf_backtest"] = bt
+        st.session_state["gf_backtest_context"] = backtest_context
 
 if "gf_backtest" in st.session_state:
     bt = st.session_state["gf_backtest"]

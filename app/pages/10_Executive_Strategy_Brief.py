@@ -23,6 +23,8 @@ from shared_components import (
     export_button,
     render_sidebar,
     load_all_data,
+    available_sod_years,
+    render_data_notes,
 )
 from branch_hub.analysis.strategy_brief import (
     build_market_strategy_dataset,
@@ -76,7 +78,7 @@ if scope == "State (Loaded Sidebar Data)":
     market_col = "county"
     scope_label = f"State: {state_data.get('state', cfg.get('state', 'Unknown'))}"
 else:
-    nat_year = st.selectbox("National SOD Year", [2024], key="exec_nat_year")
+    nat_year = st.selectbox("National SOD Year", available_sod_years(), key="exec_nat_year")
     if st.button("Load National Data for Strategy Brief", key="exec_load_nat"):
         with st.spinner("Loading national datasets..."):
             load_all_national_data(year=nat_year)
@@ -89,6 +91,8 @@ else:
     sod_df = nat_data.get("sod_filtered", nat_data.get("sod", pd.DataFrame()))
     market_col = "state_abbr"
     scope_label = "National (State-level markets)"
+
+render_data_notes()
 
 if branches_df.empty:
     st.warning("No branch data available for selected scope.")

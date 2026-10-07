@@ -49,7 +49,8 @@ def _ensure_age(df: pd.DataFrame) -> pd.DataFrame:
     """Add branch_age_years if missing."""
     out = df.copy()
     if "branch_age_years" not in out.columns and "year_opened" in out.columns:
-        out["branch_age_years"] = 2024 - out["year_opened"]
+        years = pd.to_numeric(out.get("year", pd.Series(index=out.index, dtype=float)), errors="coerce")
+        out["branch_age_years"] = years - pd.to_numeric(out["year_opened"], errors="coerce")
     return out
 
 
@@ -109,7 +110,8 @@ target_sod_count = int(
 if target_loc_count and target_sod_count and target_loc_count != target_sod_count:
     st.info(
         f"Data note: FDIC Locations shows **{target_loc_count}** branches for {target_bank}, "
-        f"while FDIC SOD shows **{target_sod_count}** deposit-reporting branches for the current year. "
+        f"while FDIC SOD shows **{target_sod_count}** deposit-reporting branches for the loaded "
+        f"SOD snapshot ({data.get('sod_year', 'year unknown')}). "
         "Deposit Analysis charts use the SOD branch universe."
     )
 
@@ -288,7 +290,8 @@ with tab2:
         st.success(f"Using multi-year SOD data ({multi_year_sod['year'].nunique()} years: "
                    f"{int(multi_year_sod['year'].min())}–{int(multi_year_sod['year'].max())})")
     else:
-        st.info("Using single-year SOD (2024). Check **Load historical SOD** and choose a year range in the sidebar, then re-load.")
+        snapshot = data.get("sod_year", "loaded snapshot")
+        st.info(f"Using single-year SOD ({snapshot}). Check **Load historical SOD** and choose a year range in the sidebar, then re-load.")
 
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -808,7 +811,7 @@ with tab5:
         # On-page fallback button
         if st.button("Load Historical SOD Now", key="load_hist_btn"):
             hist_start = int(cfg.get("hist_start_year", 2020))
-            hist_end = int(cfg.get("hist_end_year", 2024))
+            hist_end = int(cfg.get("hist_end_year", data.get("sod_year", sod["year"].max())))
             with st.spinner(f"Loading multi-year SOD ({hist_start}-{hist_end})... this may take a minute."):
                 multi_year_sod = load_multi_year_sod(cfg["state"], start_year=hist_start, end_year=hist_end)
                 data["multi_year_sod"] = multi_year_sod

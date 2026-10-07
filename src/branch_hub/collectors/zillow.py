@@ -7,7 +7,7 @@ from typing import Optional
 
 import pandas as pd
 
-from branch_hub.utils.caching import cache_get, cache_put
+from branch_hub.utils.caching import cache_get, cache_put, stale_cache, SOURCE_CACHE_TTL
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ class ZillowCollector:
     ) -> pd.DataFrame:
         cache_key = f"zillow_zhvi_{state_abbr or 'all'}"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
                 return cached
 
@@ -36,7 +36,7 @@ class ZillowCollector:
             df = pd.read_csv(self.ZHVI_URL, encoding="latin-1")
         except Exception as e:
             logger.error("Zillow ZHVI fetch error: %s", e)
-            return pd.DataFrame()
+            return stale_cache(cache_key) if use_cache else pd.DataFrame()
 
         if df.empty:
             return df
@@ -46,7 +46,7 @@ class ZillowCollector:
         if not date_cols:
             return pd.DataFrame()
 
-        latest_col = date_cols[-1]
+        latest_col = max(date_cols)
         result = df[["RegionName", "State", "StateCodeFIPS", "MunicipalCodeFIPS"]].copy()
         result = result.rename(columns={
             "RegionName": "county_name",

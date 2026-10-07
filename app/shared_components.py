@@ -23,150 +23,23 @@ from branch_hub.collectors.fdic import FDICCollector, FDICSODCollector, apply_so
 from branch_hub.collectors.census import CensusCollector, add_lmi_indicators
 from branch_hub.collectors.bea import BEACollector
 from branch_hub.collectors.zillow import ZillowCollector
+from branch_hub.collectors.releases import get_release
+from branch_hub.utils.data_notes import source_notes
 
 logger = logging.getLogger(__name__)
 
 HIST_SOD_MIN_YEAR = 1994
-HIST_SOD_MAX_YEAR = 2024
 
-# ---- CSS ----
-HUB_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Source+Sans+3:wght@400;600;700&display=swap');
+from ui_theme import HUB_CSS, configure_charts
 
-:root{
-  --hub-ink:#0f2740;
-  --hub-muted:#4b6178;
-  --hub-accent:#0f6c8d;
-  --hub-panel:#ffffffcc;
-  --hub-border:#dbe5ef;
-}
 
-.stApp{
-  background:
-    radial-gradient(1100px 520px at 12% -8%, #d4ebff 0%, transparent 60%),
-    radial-gradient(1100px 520px at 88% -18%, #d8f3ec 0%, transparent 58%),
-    linear-gradient(180deg, #f8fbff 0%, #f3f8ff 100%);
-}
+@st.cache_data(ttl=3600, show_spinner=False)
+def available_release(source: str) -> dict:
+    return get_release(source)
 
-html, body, [data-testid="stAppViewContainer"]{
-  font-family: "Source Sans 3", sans-serif;
-  color: var(--hub-ink);
-}
 
-.main .block-container{
-  padding-top: 5.1rem;
-}
-
-.main-header{
-  font-family: "Space Grotesk", sans-serif;
-  font-size:2.2rem;
-  font-weight:700;
-  letter-spacing:-0.02em;
-  color:var(--hub-ink);
-  margin-bottom:.35rem;
-}
-
-.sub-header{
-  font-family: "Space Grotesk", sans-serif;
-  font-size:1.3rem;
-  color:var(--hub-accent);
-  margin-top:1.25rem;
-}
-
-.insight-box{
-  background:var(--hub-panel);
-  border:1px solid var(--hub-border);
-  border-left:4px solid var(--hub-accent);
-  padding:1rem;
-  border-radius:10px;
-  margin:.75rem 0;
-  color:var(--hub-ink);
-}
-
-.reload-banner{
-  background:#fff7d7;
-  border:1px solid #ffd24d;
-  padding:.65rem .9rem;
-  border-radius:8px;
-  margin:.5rem 0;
-  font-size:.9rem;
-}
-
-[data-testid="stSidebar"]{
-  background:linear-gradient(180deg, #f4f8ff 0%, #edf6ff 100%);
-  border-right:1px solid var(--hub-border);
-}
-
-/* Group separators in default multipage navigation:
-   Hub | Strategy Models | Performance/Spatial | National/Executive */
-[data-testid="stSidebarNav"] ul li:nth-child(1),
-[data-testid="stSidebarNav"] ul li:nth-child(5),
-[data-testid="stSidebarNav"] ul li:nth-child(10){
-  border-bottom:1px solid #b8c8db;
-  margin-bottom:.4rem;
-  padding-bottom:.4rem;
-}
-
-[data-testid="stHeader"]{
-  background:#0b2f57;
-  border-bottom:1px solid #1a4a7a;
-  min-height:72px;
-}
-
-[data-testid="stHeader"]::before{
-  content:"Branch Intelligence Hub";
-  position:absolute;
-  left:1.1rem;
-  top:.34rem;
-  font-family:"Space Grotesk", sans-serif;
-  font-size:1.35rem;
-  font-weight:700;
-  color:#ffffff;
-  letter-spacing:-0.01em;
-}
-
-[data-testid="stHeader"]::after{
-  content:"Integrated branch network strategy: site selection, optimisation, forecasting & performance analysis";
-  position:absolute;
-  left:1.1rem;
-  top:2.22rem;
-  font-family:"Source Sans 3", sans-serif;
-  font-size:.86rem;
-  font-weight:600;
-  color:#d5e7ff;
-  line-height:1.2;
-  width:min(72vw, 980px);
-  white-space:normal;
-}
-
-[data-testid="stToolbar"], [data-testid="stDecoration"]{
-  z-index:1001;
-}
-
-[data-testid="stToolbar"] *{
-  color:#f0f6ff !important;
-}
-
-[data-testid="stMetric"]{
-  background:var(--hub-panel);
-  border:1px solid var(--hub-border);
-  border-radius:10px;
-  padding:.45rem .7rem;
-}
-
-[data-testid="stExpander"]{
-  border:1px solid var(--hub-border);
-  border-radius:10px;
-  background:#fbfdff;
-}
-
-.stDataFrame{
-  border-radius:10px;
-  overflow:hidden;
-}
-</style>
-"""
+def available_sod_years() -> list[int]:
+    return list(range(int(available_release("fdic")["year"]), HIST_SOD_MIN_YEAR - 1, -1))
 
 
 def _init_sidebar_defaults():
@@ -174,7 +47,6 @@ def _init_sidebar_defaults():
     defaults = {
         "sb_state": "New Jersey",
         "sb_target_bank": "JPMorgan Chase Bank",
-        "sb_as_of": datetime.date.today() - datetime.timedelta(days=730),
         "sb_ta_radius": 3.0,
         "sb_min_distance": 1.0,
         "sb_top_n": 20,
@@ -182,7 +54,8 @@ def _init_sidebar_defaults():
         "sb_bea_key": BEA_API_KEY,
         "sb_load_historical": False,
         "sb_hist_start_year": 2020,
-        "sb_hist_end_year": 2024,
+        "sb_hist_end_year": int(available_release("fdic")["year"]),
+        "sb_snapshot_year": None,
     }
     # If data has already been loaded in this session, keep sidebar defaults aligned.
     loaded_cfg = st.session_state.get("hub_cfg", {})
@@ -200,6 +73,7 @@ def _init_sidebar_defaults():
 def setup_page(title: str = "Branch Intelligence Hub"):
     st.set_page_config(page_title=title, page_icon="🏦", layout="wide")
     st.markdown(HUB_CSS, unsafe_allow_html=True)
+    configure_charts()
 
 
 def render_sidebar() -> dict:
@@ -211,8 +85,10 @@ def render_sidebar() -> dict:
     """
     _init_sidebar_defaults()
 
-    st.sidebar.image("https://img.icons8.com/color/96/bank-building.png", width=60)
-    st.sidebar.title("Branch Intelligence Hub")
+    st.sidebar.markdown(
+        '<div class="sidebar-brand"><span>Network strategy</span>'
+        '<strong>Branch Intelligence Hub</strong></div>', unsafe_allow_html=True,
+    )
 
     # ── State selection ──────────────────────────────────────────────
     state_list = list(STATE_FIPS.keys())
@@ -237,7 +113,6 @@ def render_sidebar() -> dict:
         target_bank = st.sidebar.selectbox(
             "Target Bank",
             available_banks,
-            index=available_banks.index(current_val),
             key="sb_target_bank",
             help="Only banks with branches in the selected state are listed.",
         )
@@ -248,9 +123,6 @@ def render_sidebar() -> dict:
             help="No bank list available yet; enter a bank name manually.",
         )
 
-    # ── As-of date ───────────────────────────────────────────────────
-    as_of = st.sidebar.date_input("As-of Date (backtest)", key="sb_as_of")
-
     # ── Constraints ──────────────────────────────────────────────────
     with st.sidebar.expander("Model Constraints"):
         ta_radius = st.slider("Trade-area radius (miles)", 1.0, 10.0, step=0.5, key="sb_ta_radius")
@@ -259,17 +131,31 @@ def render_sidebar() -> dict:
 
     # ── API keys ─────────────────────────────────────────────────────
     with st.sidebar.expander("API Keys"):
+        st.caption("Deployment credentials apply to all visitors. Override here only if needed.")
         census_key = st.text_input("Census API Key", type="password", key="sb_census_key")
         bea_key = st.text_input("BEA API Key", type="password", key="sb_bea_key")
+
+    years = available_sod_years()
+    latest_year = years[0]
+    release_label = "Latest available" if available_release("fdic")["verified"] else "Last known release (check unavailable)"
+    with st.sidebar.expander("Data period", expanded=False):
+        snapshot_year = st.selectbox(
+            "Deposit snapshot", [None] + years, key="sb_snapshot_year",
+            format_func=lambda year: f"{release_label} ({latest_year})" if year is None else str(year),
+            help="Controls the deposit snapshot. Historical analysis below uses its own year range.",
+        )
+        st.caption("Demographics and economic context use their latest published releases. Optional backtesting is configured on the Greenfield Openings page, not here.")
 
     # ── Historical SOD ───────────────────────────────────────────────
     load_historical = st.sidebar.checkbox(
         "Load historical SOD",
-        help=f"Loads a configurable year range of SOD data ({HIST_SOD_MIN_YEAR}-{HIST_SOD_MAX_YEAR}) for cohort and panel analysis.",
+        help=f"Loads a configurable year range of SOD data ({HIST_SOD_MIN_YEAR}-{latest_year}) for cohort and panel analysis.",
         key="sb_load_historical",
     )
     hist_start_year = int(st.session_state.get("sb_hist_start_year", 2020))
-    hist_end_year = int(st.session_state.get("sb_hist_end_year", 2024))
+    hist_end_year = int(st.session_state.get("sb_hist_end_year", latest_year))
+    hist_start_year = max(HIST_SOD_MIN_YEAR, min(hist_start_year, latest_year))
+    hist_end_year = max(HIST_SOD_MIN_YEAR, min(hist_end_year, latest_year))
     if hist_start_year > hist_end_year:
         hist_start_year, hist_end_year = hist_end_year, hist_start_year
 
@@ -277,7 +163,7 @@ def render_sidebar() -> dict:
         hist_start_year, hist_end_year = st.sidebar.slider(
             "Historical SOD year range",
             min_value=HIST_SOD_MIN_YEAR,
-            max_value=HIST_SOD_MAX_YEAR,
+            max_value=latest_year,
             value=(hist_start_year, hist_end_year),
             step=1,
             help="Select start and end year (inclusive).",
@@ -294,6 +180,10 @@ def render_sidebar() -> dict:
             changed.append("State")
         if old.get("target_bank") != target_bank:
             changed.append("Target Bank")
+        if old.get("snapshot_year") != snapshot_year:
+            changed.append("Deposit snapshot")
+        if old.get("census_key") != census_key or old.get("bea_key") != bea_key:
+            changed.append("API credentials")
         if old.get("load_historical", False) != load_historical:
             changed.append("Historical SOD")
         if load_historical:
@@ -313,15 +203,15 @@ def render_sidebar() -> dict:
         "state": selected_state,
         "state_fips": state_fips,
         "target_bank": target_bank,
-        "as_of_date": as_of,
         "ta_radius": ta_radius,
         "min_distance": min_distance,
         "top_n": top_n,
         "census_key": census_key,
         "bea_key": bea_key,
+        "snapshot_year": snapshot_year,
         "load_historical": load_historical,
         "hist_start_year": int(st.session_state.get("sb_hist_start_year", 2020)),
-        "hist_end_year": int(st.session_state.get("sb_hist_end_year", 2024)),
+        "hist_end_year": int(st.session_state.get("sb_hist_end_year", latest_year)),
         "load_clicked": load_btn,
     }
 
@@ -332,14 +222,14 @@ def load_branches(state_name: str) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading FDIC deposits (SOD)...")
-def load_sod(state_name: str, year: int = 2024) -> pd.DataFrame:
+def load_sod(state_name: str, year: Optional[int] = None) -> pd.DataFrame:
     return FDICSODCollector().get_state_sod(state_name, year)
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading multi-year SOD...")
-def load_multi_year_sod(state_name: str, start_year: int = 2020, end_year: int = 2024) -> pd.DataFrame:
+def load_multi_year_sod(state_name: str, start_year: int = 2020, end_year: Optional[int] = None) -> pd.DataFrame:
     start_year = int(start_year)
-    end_year = int(end_year)
+    end_year = int(end_year) if end_year is not None else int(available_release("fdic")["year"])
     if start_year > end_year:
         start_year, end_year = end_year, start_year
     years = list(range(end_year, start_year - 1, -1))
@@ -352,16 +242,16 @@ def load_national_branches() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=21_600, show_spinner="Loading national FDIC SOD...")
-def load_national_sod(year: int = 2024) -> pd.DataFrame:
+def load_national_sod(year: Optional[int] = None) -> pd.DataFrame:
     return FDICSODCollector().get_all_sod(year=year)
 
 
 @st.cache_data(ttl=7200, show_spinner="Loading Census demographics...")
-def load_demographics(state_fips: str, api_key: str) -> pd.DataFrame:
+def load_demographics(state_fips: str, api_key: str, year: Optional[int] = None) -> pd.DataFrame:
     # Census ACS can be queried without an API key (lower quota),
     # so keep this available by default and use key only when provided.
     effective_key = (api_key or CENSUS_API_KEY or "").strip()
-    return CensusCollector(effective_key).get_county_demographics(state_fips)
+    return CensusCollector(effective_key).get_county_demographics(state_fips, year=year)
 
 
 @st.cache_data(ttl=7200, show_spinner="Loading BEA GDP...")
@@ -381,9 +271,11 @@ def load_zhvi(state_abbr: str) -> pd.DataFrame:
 def load_all_data(cfg: dict) -> dict:
     """Load all data sources and store in session state."""
     branches = load_branches(cfg["state"])
-    sod = load_sod(cfg["state"])
+    releases = {name: available_release(name) for name in ["fdic", "census"]}
+    sod_year = cfg.get("snapshot_year") or int(releases["fdic"]["year"])
+    sod = load_sod(cfg["state"], year=sod_year)
     sod_filtered = apply_sod_filters(sod) if not sod.empty else sod
-    demographics = load_demographics(cfg["state_fips"], cfg["census_key"])
+    demographics = load_demographics(cfg["state_fips"], cfg["census_key"], year=int(releases["census"]["year"]))
     if not demographics.empty:
         demographics = add_lmi_indicators(demographics)
     gdp = load_gdp(cfg["state_fips"], cfg["bea_key"])
@@ -424,7 +316,7 @@ def load_all_data(cfg: dict) -> dict:
         multi_year_sod = load_multi_year_sod(
             cfg["state"],
             start_year=cfg.get("hist_start_year", 2020),
-            end_year=cfg.get("hist_end_year", 2024),
+            end_year=cfg.get("hist_end_year", sod_year),
         )
 
     data = {
@@ -437,15 +329,20 @@ def load_all_data(cfg: dict) -> dict:
         "zhvi": zhvi,
         "state": cfg["state"],
         "target_bank": cfg["target_bank"],
+        "releases": releases,
+        "sod_year": sod_year,
+        "history_requested": bool(cfg.get("load_historical")),
     }
     st.session_state["hub_data"] = data
     st.session_state["hub_cfg"] = cfg
     return data
 
 
-def load_all_national_data(year: int = 2024) -> dict:
+def load_all_national_data(year: Optional[int] = None) -> dict:
     """Load national-level FDIC datasets and store in session state."""
     branches = load_national_branches()
+    release = available_release("fdic")
+    year = int(year) if year is not None else int(release["year"])
     sod = load_national_sod(year=year)
     sod_filtered = apply_sod_filters(sod) if not sod.empty else sod
 
@@ -454,6 +351,7 @@ def load_all_national_data(year: int = 2024) -> dict:
         "sod": sod,
         "sod_filtered": sod_filtered,
         "year": year,
+        "releases": {"fdic": release},
         "loaded_at": datetime.datetime.utcnow(),
     }
     st.session_state["national_data"] = data
@@ -537,6 +435,58 @@ def require_data():
             if not demo.empty:
                 hub_data["demographics"] = add_lmi_indicators(demo)
                 st.session_state["hub_data"] = hub_data
+    render_data_notes()
+
+
+def render_data_notes():
+    """Small, closed-by-default source footnote shared across pages."""
+    with st.sidebar.expander("Data sources & freshness", expanded=False):
+        st.caption("Reporting periods describe the observations; retrieval dates describe when this app fetched them.")
+        for key, title in [("hub_data", "State analysis"), ("national_data", "National analysis")]:
+            data = st.session_state.get(key, {})
+            if data:
+                st.markdown(f"**{title}**")
+                for row in source_notes(data).to_dict("records"):
+                    st.markdown(f"**{row['Source']}**  \n{row['Reporting period']}")
+                    st.caption(f"{row['Variables']} | Retrieved: {row['Retrieved (UTC)']} UTC | {row['Status']}")
+                historical = data.get("multi_year_sod", pd.DataFrame())
+                if key == "hub_data" and st.session_state.get("hub_cfg", {}).get("load_historical"):
+                    cfg = st.session_state["hub_cfg"]
+                    requested = set(range(int(cfg["hist_start_year"]), int(cfg["hist_end_year"]) + 1))
+                    loaded = set(pd.to_numeric(historical.get("year", pd.Series(dtype=float)), errors="coerce").dropna().astype(int))
+                    missing = sorted(requested - loaded)
+                    if missing:
+                        st.caption("Historical years unavailable: " + ", ".join(map(str, missing)))
+                sod = data.get("sod", pd.DataFrame())
+                demo = data.get("demographics", pd.DataFrame())
+                if not sod.empty and not demo.empty and "county" in sod and "NAME" in demo:
+                    from branch_hub.features.feature_builder import clean_county_name
+                    unmatched = set(sod["county"].dropna().map(clean_county_name)) - set(demo["NAME"].dropna().map(clean_county_name))
+                    if unmatched:
+                        st.caption("Geography note: no matching ACS county in this release for " + ", ".join(sorted(unmatched)) + ". These areas are excluded from per-capita comparisons, not treated as zero population.")
+        if not st.session_state.get("hub_data") and not st.session_state.get("national_data"):
+            st.caption("Load data to see actual reporting periods and retrieval dates.")
+        st.markdown(
+            "**Refresh policy:** Published releases and API responses are checked daily when loading data; "
+            "in-memory results may persist for up to two further hours (six for national loads). "
+            "Use Load Data to apply updates to the current session. Failed requests can use a clearly marked older cached response."
+        )
+        st.caption(
+            "Latest context and historical panels are separate: choosing an older deposit year does not rewind the "
+            "current branch register, Census or GDP. Temporal De Novo models use their selected feature year."
+        )
+        from branch_hub.collectors.tract_demographics import DEFAULT_TRACT_DEMO_PATH
+        st.markdown("**Local tract population & household income:** " + (
+            "2016-2026 historical/estimate series; 2031 projection. Supplied February 2026; not refreshed by API keys. "
+            "Used in temporal models and MSA context; model-selected year applies."
+            if DEFAULT_TRACT_DEMO_PATH.exists() else "Local file unavailable."
+        ))
+        st.markdown("**Drive times (OpenRouteService):** " + (
+            "Key configured. Routing is requested on demand; network vintage is not supplied by the response. "
+            "Circular fallback is identified in the catchment analysis."
+            if ORS_API_KEY else "Key not configured. Circular fallback is available."
+        ))
+        st.caption("API keys authorize requests; they do not determine reporting years.")
 
 
 def export_button(df: pd.DataFrame, filename: str = "export.csv", label: str = "Export CSV"):

@@ -33,9 +33,13 @@ python scripts/run_backtests.py --state "New Jersey" --bank "JPMorgan Chase Bank
 
 | Key | Required | Source |
 |-----|----------|--------|
-| Census API Key | **Yes** | https://api.census.gov/data/key_signup.html |
+| Census API Key | Recommended (higher quota) | https://api.census.gov/data/key_signup.html |
 | BEA API Key | Optional | https://apps.bea.gov/api/signup/ |
 | OpenRouteService | Optional | https://openrouteservice.org/dev/#/signup |
+
+In Streamlit Cloud, configure `CENSUS_API_KEY`, `BEA_API_KEY`, and `ORS_API_KEY`
+as application secrets. They apply to all visitors; visitors do not need to enter
+their own keys. Credentials authorize requests but do not determine data vintages.
 
 ## Repo Structure
 
@@ -43,7 +47,8 @@ python scripts/run_backtests.py --state "New Jersey" --bank "JPMorgan Chase Bank
 branch_intelligence_hub/
 ├── app/                          # Streamlit multi-page Hub
 │   ├── Hub.py                    # Main entry point
-│   ├── shared_components.py      # Shared sidebar, data loading, CSS
+│   ├── shared_components.py      # Shared sidebar, data loading, source notes
+│   ├── ui_theme.py               # Shared visual and chart styling
 │   └── pages/
 │       ├── 01_Market_Overview.py
 │       ├── 02_Greenfield_Openings.py
@@ -70,10 +75,26 @@ branch_intelligence_hub/
 ## Data Sources
 
 - **FDIC Locations API** — Branch locations, attributes, established dates
-- **FDIC Summary of Deposits (SOD)** — Branch-level deposit amounts (2024)
-- **Census ACS 5-Year (2022)** — County demographics (population, income, education)
-- **BEA Regional Data** — County GDP (optional)
+- **FDIC Summary of Deposits (SOD)** — Latest published June 30 deposit snapshot, discovered from the API
+- **Census ACS 5-Year** — Latest published five-year estimates, discovered from the Census catalog
+- **BEA Regional Data** — Latest county GDP year, in millions of chained dollars (base year retained in metadata)
+- **Zillow ZHVI** — Latest month in the public county home-value file
+- **Supplied tract demographics** — 2016-2026 historical/estimate series and a 2031 projection; local file, not API-refreshed
 - **OpenRouteService** — Drive-time isochrones (optional; falls back to haversine)
+
+The sidebar's collapsed **Data sources & freshness** note shows actual reporting
+periods, retrieval times, cache/fallback status, missing historical years and
+county-matching gaps. Release discovery and source caches expire after 24 hours;
+Streamlit's in-memory caches can add up to two hours (six for national loads).
+Click **Load Data** to update an existing session. Failed requests can retain the
+last complete response, explicitly labeled as an older fallback.
+
+**Data period** defaults to the latest deposit snapshot and can select an older
+year. **Load historical SOD** has a separate range, from 1994 through the latest
+published year. Explicit historical requests keep their requested years, and
+branch ages are calculated at the deposit observation year. Choosing an older
+deposit year does not rewind current locations, ACS or GDP; temporal De Novo
+models separately control their demographic feature year.
 
 ## How Each Capability Works
 

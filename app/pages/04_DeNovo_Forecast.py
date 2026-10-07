@@ -489,7 +489,7 @@ else:
 if st.button("Run De Novo Backtest"):
     with st.spinner("Loading multi-year SOD and running backtest..."):
         hist_start = int(cfg.get("hist_start_year", 2020))
-        hist_end = int(cfg.get("hist_end_year", 2024))
+        hist_end = int(cfg.get("hist_end_year", data.get("sod_year", data["sod"]["year"].max())))
         if bt_rolling or bt_mode in {"historical_county", "historical_tract"}:
             hist_start = min(hist_start, 2016)
         multi_year = load_multi_year_sod(cfg["state"], start_year=hist_start, end_year=hist_end)

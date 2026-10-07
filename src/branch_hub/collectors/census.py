@@ -6,7 +6,8 @@ from typing import Optional
 import pandas as pd
 import requests
 
-from branch_hub.utils.caching import cache_get, cache_put
+from branch_hub.utils.caching import cache_get, cache_put, stale_cache, SOURCE_CACHE_TTL
+from branch_hub.collectors.releases import get_release
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +21,14 @@ class CensusCollector:
         self.api_key = api_key
 
     def get_county_demographics(
-        self, state_fips: str, year: int = 2022, use_cache: bool = True,
+        self, state_fips: str, year: Optional[int] = None, use_cache: bool = True,
     ) -> pd.DataFrame:
+        year = int(year) if year is not None else int(get_release("census")["year"])
         cache_key = f"census_county_{state_fips}_{year}"
         if use_cache:
-            cached = cache_get(cache_key)
+            cached = cache_get(cache_key, max_age_seconds=SOURCE_CACHE_TTL)
             if cached is not None:
+                cached["census_year"] = year
                 return cached
 
         logger.info("Fetching Census ACS for state %s year %d", state_fips, year)
@@ -56,7 +59,8 @@ class CensusCollector:
             df = pd.DataFrame(data[1:], columns=data[0])
             for col in df.columns:
                 if col not in ("NAME", "state", "county"):
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
+                    numeric = pd.to_numeric(df[col], errors="coerce")
+                    df[col] = numeric.where(numeric >= 0)
 
             df["population"] = df["B01003_001E"]
             df["median_income"] = df["B19013_001E"]
@@ -74,18 +78,23 @@ class CensusCollector:
             )
             df["unemployment_rate"] = (df["B23025_005E"] / df["B23025_002E"] * 100).fillna(0)
             df["county_fips"] = df["state"].str.zfill(2) + df["county"].str.zfill(3)
+            df["census_year"] = year
 
             if use_cache:
                 cache_put(cache_key, df)
             return df
-        except Exception as e:
-            logger.error("Census fetch error: %s", e)
-            return pd.DataFrame()
+        except Exception:
+            logger.error("Census fetch failed for state %s, year %s", state_fips, year)
+            fallback = stale_cache(cache_key) if use_cache else pd.DataFrame()
+            if not fallback.empty:
+                fallback["census_year"] = year
+            return fallback
 
     def get_tract_demographics(
-        self, state_fips: str, county_fips: str, year: int = 2022,
+        self, state_fips: str, county_fips: str, year: Optional[int] = None,
     ) -> pd.DataFrame:
         """Fetch tract-level demographics for finer-grained analysis."""
+        year = int(year) if year is not None else int(get_release("census")["year"])
         url = f"{self.BASE_URL}/{year}/acs/acs5"
         variables = ["NAME", "B01003_001E", "B19013_001E", "B11001_001E", "B25077_001E"]
         params = {
@@ -102,15 +111,17 @@ class CensusCollector:
             df = pd.DataFrame(data[1:], columns=data[0])
             for col in df.columns:
                 if col not in ("NAME", "state", "county", "tract"):
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
+                    numeric = pd.to_numeric(df[col], errors="coerce")
+                    df[col] = numeric.where(numeric >= 0)
             df["population"] = df["B01003_001E"]
             df["median_income"] = df["B19013_001E"]
             df["total_households"] = df["B11001_001E"]
             df["median_home_value"] = df["B25077_001E"]
             df["tract_fips"] = df["state"].str.zfill(2) + df["county"].str.zfill(3) + df["tract"].str.zfill(6)
+            df["census_year"] = year
             return df
-        except Exception as e:
-            logger.error("Census tract fetch error: %s", e)
+        except Exception:
+            logger.error("Census tract fetch failed for state %s, year %s", state_fips, year)
             return pd.DataFrame()
 
 
